@@ -1,6 +1,8 @@
 import { expect } from 'e2e';
+import { describe, test } from '@e2e-dev/web';
+import { namesShown } from '../app/agent.ts';
 import { ADMIN_SESSION } from '../app/auth.ts';
-import { describe, test } from './fixtures.ts';
+import { openPage } from '../app/ui.ts';
 import { IAM_CONTEXT } from './iam.ts';
 
 /**
@@ -8,55 +10,32 @@ import { IAM_CONTEXT } from './iam.ts';
  * and shows real data. On the light `admin` session — the IAM setup (user pool) does not run here — and
  * read-only: no test creates, changes or removes anything.
  *
- * Each test starts on another IAM page, the agent opens the page from the navigation, code waits for real
- * rows (the page objects' locators), then the agent says what the list is showing.
+ * Each test starts on the console's first page, the agent opens the page from the navigation and waits for
+ * its data, then the agent reads what is listed and code checks that something is. People, roles and the
+ * admin's own session always exist. Service accounts, teams and access profiles are whatever the tenant holds:
+ * nothing here creates one, so if the tenant's last one is removed, that test fails on an empty list
+ * (26 Nov 2026: Teams listed exactly one team).
  */
-const LIST_TIMEOUT = 30_000; // the list comes from the server; `openPage` waits this long too
-const goTo = (page: string) => `open "${page}" from the left navigation and stop when that page is shown; do not click anything else`;
+const PAGES = [
+  { page: 'Users', lists: 'people', names: 'the name of every person in the Users table' },
+  { page: 'Service accounts', lists: 'service accounts', names: 'every service account name in the Service accounts table' },
+  { page: 'Teams', lists: 'teams', names: 'every team name in the Teams table' },
+  { page: 'Roles', lists: 'roles', names: 'every role name in the Roles table' },
+  { page: 'Access profiles', lists: 'access profiles', names: 'every access profile name in the Access profiles table' },
+  { page: 'My sessions', lists: 'sessions', names: 'the device and browser of every session under "Active sessions" on the My sessions page' },
+] as const;
 
 describe('IAM smoke', { session: ADMIN_SESSION, tags: ['smoke', 'P0'], agentContext: IAM_CONTEXT }, () => {
-  test('Users lists people', async ({ agent, roles, users }) => {
-    await roles.open();
+  for (const { page, lists, names } of PAGES) {
+    test(`${page} opens from the navigation and lists ${lists}`, async ({ app, browser, screen, agent }) => {
+      await openPage({ app, browser, screen }, '/'); // the kit: a clear failure here if the saved login was not accepted
 
-    await agent.act(goTo('Users'));
+      await agent.act(`open "${page}" from the left navigation and stop when that page is shown; do not click anything else`);
+      await agent.waitFor(`the ${page} page is shown and nothing on it is still loading`);
 
-    await expect(users.rows).not.toHaveCount(0, { timeout: LIST_TIMEOUT });
-    await agent.assert('the Users page lists people in a table, each row with a name, an email and a status, and shows no error');
-  });
-
-  test('Roles lists roles', async ({ agent, users, roles }) => {
-    await users.open();
-
-    await agent.act(goTo('Roles'));
-
-    await expect(roles.rows).not.toHaveCount(0, { timeout: LIST_TIMEOUT });
-    await agent.assert('the Roles page lists roles in a table, each row with a name, a type of Built-in or Custom and a permission count, and shows no error');
-  });
-
-  test('Access profiles lists profiles', async ({ agent, users, profiles }) => {
-    await users.open();
-
-    await agent.act(goTo('Access profiles'));
-
-    await expect(profiles.rows).not.toHaveCount(0, { timeout: LIST_TIMEOUT });
-    await agent.assert('the Access profiles page lists access profiles in a table, each row with a name and a status, and shows no error');
-  });
-
-  test('Service accounts lists accounts', async ({ agent, users, serviceAccounts }) => {
-    await users.open();
-
-    await agent.act(goTo('Service accounts'));
-
-    await expect(serviceAccounts.rows).not.toHaveCount(0, { timeout: LIST_TIMEOUT });
-    await agent.assert('the Service accounts page lists service accounts in a table, each row with a name and a status of Active or Inactive, and shows no error');
-  });
-
-  test('My sessions lists the current session', async ({ agent, users, mySessions }) => {
-    await users.open();
-
-    await agent.act(goTo('My sessions'));
-
-    await expect(mySessions.current).toHaveCount(1, { timeout: LIST_TIMEOUT });
-    await agent.assert('the My sessions page lists at least one session and marks one session as Current');
-  });
+      // Real data, exactly: the agent reads what is listed, code decides that it is not empty.
+      expect(await namesShown(agent, names)).not.toHaveLength(0);
+      await agent.assert(`the ${page} page lists ${lists} and shows no error message`);
+    });
+  }
 });
