@@ -10,7 +10,10 @@
  *   smoke    — at least one `smoke` test per module (otherwise that module is outside the smoke gate).
  *   brief    — every id in docs/<module>/acceptance-brief.md is a tag on some test (of any module), or is in
  *              tests/<module>/coverage.ts (`GAPS`) with a reason; both = "partial". An id in GAPS that is not
- *              in the brief is a problem.
+ *              in the brief is a problem. In an agent-only module every clause of every id is also accounted
+ *              for in `CLAUSES`, quoted from the brief word for word, with a test or a reason (lib/brief.ts).
+ *   agent    — an agent-only module (every module but the ones in lib/agent-only.ts) has no locator, no static id
+ *              or HTML tag, no fixed wait, no unconditional skip, no retries override and no hand-written `fail`.
  *   charters — tests/<module>/charters.ts: ids unique and slug-shaped, persona from lib/charters.ts, maxSteps 1–100,
  *              goal starts with "Starting at /"; every monkey form's route starts with "/" and its form is not
  *              empty; the final goal of every charter and every possible monkey charter is within e2e's limit.
@@ -18,8 +21,10 @@
  * Problems are printed by group; one or more → exit 1 (2 on an unknown module). Strategy: docs/testing.md.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { agentOnly, violations } from '../lib/agent-only.ts';
+import { type BriefItem, type ClauseMap, clauseProblems, idCodes, parseBrief } from '../lib/brief.ts';
 import { PERSONAS, charters, moduleCharters, monkeyCharters } from '../lib/charters.ts';
 import { moduleFile, modules, resolveModules } from '../lib/modules.ts';
 import { BUG, PRIORITIES, RUNNABLE, SANITY, SMOKE } from '../lib/suites.ts';
@@ -42,20 +47,14 @@ const FIXED_TAGS: readonly string[] = [SMOKE, SANITY, BUG, ...PRIORITIES];
 const GOAL_LIMIT = 2000;
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
-/**
- * The brief id convention — this one regular expression (docs/testing.md → "Tags"):
- * id = <KIND>-<MODULE FOLDER NAME, UPPER CASE>-<n>[.<n>] (SIT-IAM-01, EX-IAM-07.2), and its definition is the
- * line in docs/<module>/acceptance-brief.md that is a `### <id>` heading or has it as a table row's first cell (`| <id> |`).
- */
-const briefIdLine = (module: string) => new RegExp(`^(?:### |\\| )([A-Z]+-${module.toUpperCase()}-\\d+(?:\\.\\d+)?)(?= |$)`, 'gm');
 const briefPath = (module: string) => `docs/${module}/acceptance-brief.md`;
 
 const name = (p: Pair) => `${p.file} › ${p.titlePath.join(' › ')}`;
 
-/** The ids defined in the module's brief; none when there is no brief. */
-function briefIds(module: string): Set<string> {
+/** The items of the module's brief (lib/brief.ts: the id convention and the clauses); none when there is no brief. */
+function briefItems(module: string): BriefItem[] {
   const brief = briefPath(module);
-  return new Set(existsSync(brief) ? [...readFileSync(brief, 'utf8').matchAll(briefIdLine(module))].map((m) => m[1]) : []);
+  return existsSync(brief) ? parseBrief(readFileSync(brief, 'utf8'), module) : [];
 }
 
 function checkTags(pairs: readonly Pair[], validIds: ReadonlySet<string>): string[] {
@@ -82,15 +81,21 @@ function checkTags(pairs: readonly Pair[], validIds: ReadonlySet<string>): strin
 }
 
 /** Brief → test traceability: prints the per-id table and summary, returns the problems. `pairs` = the tests of all modules. */
-async function checkBrief(module: string, defined: ReadonlySet<string>, pairs: readonly Pair[]): Promise<string[]> {
+async function checkBrief(module: string, items: readonly BriefItem[], pairs: readonly Pair[]): Promise<string[]> {
   const brief = briefPath(module);
+  const defined = new Set(items.map((i) => i.id));
   const gapsFile = moduleFile(module, 'coverage.ts');
-  const gaps = gapsFile ? ((await import(pathToFileURL(gapsFile).href)) as { GAPS: Readonly<Record<string, string>> }).GAPS : {};
+  const { GAPS: gaps = {}, CLAUSES: clauses = {} } = gapsFile
+    ? ((await import(pathToFileURL(gapsFile).href)) as { GAPS?: Readonly<Record<string, string>>; CLAUSES?: ClauseMap })
+    : {};
+  const tagged = (id: string) => pairs.filter((p) => p.tags.includes(id));
+  /** A clause of this id that is in CLAUSES with a reason instead of a test. */
+  const clauseGap = (id: string) => Object.values(clauses[id] ?? {}).some((cover) => 'gap' in cover);
 
   const rows = [...defined].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map((id) => {
-    const tests = pairs.filter((p) => p.tags.includes(id));
+    const tests = tagged(id);
     const gap = gaps[id];
-    const status = tests.length && gap ? 'partial' : tests.length ? 'covered' : gap ? 'not automated' : 'MISSING';
+    const status = tests.length && (gap || clauseGap(id)) ? 'partial' : tests.length ? 'covered' : gap ? 'not automated' : 'MISSING';
     return { id, status, tests: tests.length, runnable: tests.filter((t) => t.disposition === 'run').length, gap };
   });
   if (rows.length) {
@@ -104,11 +109,22 @@ async function checkBrief(module: string, defined: ReadonlySet<string>, pairs: r
 
   return [
     ...(existsSync(brief) && !defined.size
-      ? [`brief: no id found in ${brief} — an id is <KIND>-${module.toUpperCase()}-<n>[.<n>], in a \`### <id>\` heading or the first cell of a table row`]
+      ? [`brief: no id found in ${brief} — an id is <KIND>-${idCodes(module).join('|')}-<n>[.<n>], in a \`### <id>\` heading or the first cell of a table row`]
       : []),
     ...rows.filter((r) => r.status === 'MISSING').map((r) => `brief: ${r.id} has neither a test nor a reason in tests/${module}/coverage.ts (GAPS)`),
     ...Object.keys(gaps).filter((id) => !defined.has(id)).map((id) => `brief: ${gapsFile} has ${id}, which is not in ${brief}`),
+    ...(agentOnly(module)
+      ? clauseProblems(items, gaps, clauses, (id) => tagged(id).map((p) => p.titlePath.at(-1)!)).map((problem) => `brief: ${problem}`)
+      : []),
   ];
+}
+
+/** The agent-only rule (lib/agent-only.ts) on every file of the module: the tests, their helpers, the setup. */
+function checkAgentOnly(module: string): string[] {
+  if (!agentOnly(module)) return [];
+  return readdirSync(`tests/${module}`, { recursive: true, encoding: 'utf8' })
+    .filter((file) => file.endsWith('.ts'))
+    .flatMap((file) => violations(readFileSync(`tests/${module}/${file}`, 'utf8')).map((v) => `agent-only: tests/${module}/${file} ${v}`));
 }
 
 async function checkCharters(module: string): Promise<string[]> {
@@ -163,8 +179,8 @@ if (listed.status !== 0) process.exit(listed.status ?? 1);
 const { pairs } = JSON.parse(listed.stdout) as { pairs: Pair[] };
 
 const known = modules();
-const briefs = new Map(known.map((module) => [module, briefIds(module)]));
-const validIds = new Set([...briefs.values()].flatMap((ids) => [...ids]));
+const briefs = new Map(known.map((module) => [module, briefItems(module)]));
+const validIds = new Set([...briefs.values()].flatMap((items) => items.map((i) => i.id)));
 
 const problems = new Map<string, string[]>();
 for (const module of mods) {
@@ -173,6 +189,7 @@ for (const module of mods) {
     ...checkTags(own, validIds),
     ...(own.some((p) => p.kind === 'test' && p.tags.includes(SMOKE)) ? [] : [`smoke: the module has no \`${SMOKE}\` test — write tests/${module}/smoke.e2e.ts`]),
     ...(await checkBrief(module, briefs.get(module)!, pairs)),
+    ...checkAgentOnly(module),
     ...(await checkCharters(module)),
   ]);
 }

@@ -13,8 +13,9 @@ npm run smoke -- -- --headed          # without a module
 
 ```bash
 npm test                      # typecheck + verify
-npm run verify                # check tags, smoke, brief coverage, charters, npm shortcuts
+npm run verify                # check tags, smoke, brief coverage, the agent-only rule, charters, npm shortcuts
 npm run verify -- iam         # one module only
+node lib/brief.ts iam         # the IDs and clauses of a module's brief, as JSON
 npm run typecheck             # TypeScript only
 npm run suite                 # list every suite and module (help)
 npx e2e list                  # list every test

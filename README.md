@@ -1,4 +1,4 @@
-# nightly-qa — agent-driven QA for the Motadata console
+# Agent-driven QA
 
 This repo tests the deployed Motadata console from the outside — the app's code is not here, only its URL. The tests are **agent-driven**: the action under test is performed by an AI agent, and the outcome is checked by both code and the agent. It gives you three things:
 
@@ -52,7 +52,7 @@ npx e2e explore --session admin --agent explorer --output .e2e/explore/adhoc '<g
 npm run suite -- sanity iam -- --headed       # any suite; e2e flags go after `--`
 npx e2e run tests/iam/roles.e2e.ts            # one file (pick a screen by path, not by tag)
 npx e2e run tests/iam/roles.e2e.ts:31         # one test
-npm run verify                                # tags, smoke, brief coverage, charters, npm shortcuts (or: -- iam)
+npm run verify                                # tags, smoke, brief coverage, agent-only rule, charters, npm shortcuts (or: -- iam)
 npm run cost                                  # model cost + replay cache of the last run
 npm run nightly                               # the whole pipeline
 npm run nightly -- --headed                   # the same, with the browser visible
@@ -72,6 +72,8 @@ lib/
   modules.ts           modules = the folders under tests/
   charters.ts          personas; module charters → `e2e explore` arguments; monkey (seeded)
   names.ts             `freshNames(prefix)`: new names and Mailosaur addresses for every attempt
+  brief.ts             reads an acceptance brief: its IDs and the clauses a test can check
+  agent-only.ts        the agent-only rule: which modules it covers and what their files may not contain
   env.ts  model.ts     the single `.env` loader; model selection
   run-e2e.ts           runs the e2e CLI
   e2e-report.ts  html.ts  notify.ts  types.ts     nightly report: parsing, HTML/markdown, Slack/Teams
@@ -79,7 +81,7 @@ lib/
 scripts/
   suite.ts             one suite or exploration: `npm run suite -- <suite> [module…] [-- e2e flags]`
   nightly.ts           pipeline: smoke → regression → charters → monkey → report → notify
-  verify.ts            checks the suite without the app: tags, smoke, brief coverage, charters, npm shortcuts
+  verify.ts            checks the suite without the app: tags, smoke, brief coverage, the agent-only rule, charters, npm shortcuts
   cost-report.ts       model cost and replay cache of one run
 tests/
   app/                 what is the same for every module (below)
@@ -91,6 +93,12 @@ docs/
   writing-an-acceptance-brief.md   for the brief's author (PM / BA) — needs no repo access
   <module>/acceptance-brief.md    what is expected of the module; test tags are its IDs
 .github/workflows/nightly.yml  ·  .github/workflows/test.yml  ·  azure-pipelines.yml     CI
+.claude/               Claude Code: the `/add-module` command (below)
+  skills/add-module/SKILL.md      the command: the steps and the gate after each one
+  agents/module-test-writer.md    the agent that writes a module's files, behind a write guard
+  agents/brief-reviewer.md        the agent that checks the tests against the brief; it can only read
+  hooks/guard-module-writes.ts    the write guard and the end-of-run boundary check
+  settings.json                   registers the write guard for the whole project (it acts only on the writing agent)
 ```
 
 `tests/app/` — every module builds on this; do not rewrite it:
@@ -102,10 +110,14 @@ docs/
 | `smoke.e2e.ts` | The console's own smoke: the sign-in page, and signed-in navigation. |
 | `ui.ts` | UI kit: `openPage`, `pageLoaded`, `toast`, `Dialog`, a row's "⋯" menu, `ListPage` (search + rows), dates. Locators use the app's test ids. |
 | `cleanup.ts` | `sweep()`: removes old data with the module's prefix one by one (nothing younger than 3 hours — it may belong to a run in progress). |
+| `agent.ts` | For agent-only modules, no locators: `namesShown()` — the agent reads a list, code compares. |
+| `cleanup-iam.ts` | `sweepIam()`: IAM's old test data, list by list, in code with the console's test ids. One such file per module: cleanup is not left to the agent. |
 
 ## Writing a test
 
 There is one rule: **the agent does the work, the outcome is checked twice.**
+
+A **new module is agent-only**: its files name no test id, no HTML tag and no locator, and the exact check is `agent.extract` + `expect` instead of a locator. That pattern and its rules are in [docs/testing.md → "Agent-only modules"](docs/testing.md#agent-only-modules); `/add-module <module>` in Claude Code writes a module that way ([docs/adding-a-module.md](docs/adding-a-module.md)). The example below is `tests/iam`, written earlier on page objects.
 
 ```ts
 const data = iamNames(); // at the file's module scope: new names for every attempt
@@ -141,7 +153,7 @@ test('a new custom role is listed as Custom', { tags: ['sanity', 'SIT-IAM-11', '
 
 ## Modules
 
-A new module is a `tests/<module>/` folder, with no change to the shared code: [docs/adding-a-module.md](docs/adding-a-module.md). The module's PM writes the acceptance brief from [docs/writing-an-acceptance-brief.md](docs/writing-an-acceptance-brief.md), which needs no access to this repo.
+A new module is a `tests/<module>/` folder, with no change to the shared code: [docs/adding-a-module.md](docs/adding-a-module.md). Claude Code writes one from its brief with [`/add-module`](#adding-a-module-with-claude-code-add-module). The module's PM writes the acceptance brief from [docs/writing-an-acceptance-brief.md](docs/writing-an-acceptance-brief.md), which needs no access to this repo.
 
 ### IAM (`tests/iam/`)
 
@@ -153,6 +165,119 @@ Optional env — without them only those tests are skipped:
 |---|---|
 | `IAM_SCIM_USER_EMAIL` | A directory-managed (SCIM / LDAP) person in the tenant: the warning shown when moving the source of truth to Manual (the test reads the warning and cancels) |
 | `IAM_TEAM` + `IAM_TEAM_MEMBER_EMAIL` | An existing team and one of its members: the team's profile shows on the member |
+
+## Adding a module with Claude Code: `/add-module`
+
+`/add-module <module>` turns a module's acceptance brief into its tests: smoke, setup, the tests themselves, the coverage map and the charters. It works in steps, runs a check after every step, and cannot write outside the module's folder. You stay in charge of three decisions (at the end of this section).
+
+It does **not** write or change the brief, change shared code (`lib/`, `scripts/`, `tests/app/`), commit, or push.
+
+### 1. What you need before you start
+
+| | |
+|---|---|
+| **This repo, working** | `npm ci`, `npx e2e-web install chromium`, a filled `.env` ([Quick start](#quick-start)). `npm test` passes and `npm run smoke` passes — if smoke fails, fix that first: the command cannot test a module on a console it cannot sign in to. |
+| **Claude Code** | Started in this folder, and the folder trusted (Claude Code asks the first time). The write guard is a hook, and Claude Code does not run a project's hooks in a folder that is not trusted. |
+| **The brief** | Saved as `docs/<module>/acceptance-brief.md`, in the format of [docs/writing-an-acceptance-brief.md](docs/writing-an-acceptance-brief.md). `<module>` is one lower-case word (`tickets`); it is the folder name, and in upper case the middle of every ID (`BEH-TICKETS-07`). Check it: `node lib/brief.ts tickets` must list every ID with its clauses. |
+| **Three things from the brief's author** | They are not in the brief, and the command asks for them: |
+
+1. **The module's pages**, by the names the navigation shows — "Queues and Tickets, under Service Desk".
+2. **The data rules** — what tests may create and remove, and what must never be touched: "may create and delete queues and tickets named `tickets-e2e-…`; never change a queue or ticket that is not named so; never send email to a real customer".
+3. **What cannot be created on demand** — "a ticket older than 30 days; a queue synced from the mail server. Existing ones the tests may read: queue `Legacy`".
+
+The admin in `APP_ADMIN_EMAIL` must be able to open the module's pages.
+
+**Cleanup code, written by a person:** `tests/app/cleanup-<module>.ts`, which removes the module's old test data (`tests/app/cleanup-iam.ts` is the example). It holds the test ids of the module's lists and delete dialogs, so it is the one thing the command cannot write. Without it the command still works, and says so: the setup then removes nothing, and old test data stays on the console until the file is written.
+
+### 2. Run it
+
+In Claude Code:
+
+```
+/add-module tickets
+```
+
+Give the three things when it asks, in your own words. A browser window opens for every run on the console: leave it open.
+
+### 3. What it does, step by step
+
+| Step | What is written | The check that must pass before the next step |
+|---|---|---|
+| 0. Start | nothing | The brief has IDs; the three things are known; the write guard refuses a test write (if it does not, the run stops) |
+| 1. Smoke | `tests/<module>/<module>.ts`, `smoke.e2e.ts` | typecheck + `verify` with nothing but not-yet-covered brief IDs left, then `npm run smoke -- <module> -- --headed` |
+| 2. Setup | `<module>.setup.e2e.ts`: sign-in, removal of the module's own old data (a call to the kit's `sweep<Module>`), its test data | the same static check |
+| 3. Tests | one `*.e2e.ts` per area of the brief | the same static check, then that file on the console, headed |
+| 4. Coverage | `coverage.ts`: `GAPS` and `CLAUSES` | `npm test` passes: `verify` ends with `all good` |
+| 5. Charters | `charters.ts` | `npm test` |
+| 6. Review | fixes to the tests | the reviewing agent has no finding left (three rounds at most) |
+| 7. Boundary | nothing | `node .claude/hooks/guard-module-writes.ts --check <module>` prints `boundary: ok` |
+| 8. Whole module | nothing | `npm run regression -- <module> -- --headed` |
+| 9. Report | nothing | — |
+
+Until step 4 the brief's IDs are not all covered yet, so `verify` still lists them (`brief:` lines); any other kind of problem stops the step.
+
+**A module that already has tests** in the older style (locators, page objects) is converted by the same command. First take it off `CODE_MODULES` in `lib/agent-only.ts` — that is your decision, and the command stops and asks if you have not. The old files stay readable in git as the record of what was tested; the writing agent removes them from the working tree and writes the module anew.
+
+When a test fails on the console it has three possible answers, and it is held to them:
+
+- **the test was wrong** → the test is changed to say what the brief says;
+- **the console does not do what the brief says** → the assertion stays as the brief has it and the test is marked as a known bug, with the date and what was seen;
+- **the brief is unclear** → an open question for the brief's author.
+
+An assertion is never weakened, a wait is never lengthened and a test is never skipped to get past a failure.
+
+### 4. When it stops and asks you
+
+- **A question only you can answer** — one of the three things is missing, or the brief can be read two ways.
+- **It needs something outside the module** — a helper that does not exist in `tests/app/`, a rule that does not fit. It reports what it needed; whether shared code changes is your decision, made outside this run.
+- **The boundary check lists a file** — something outside `tests/<module>/` changed during the run. Look at the file before going on.
+
+### 5. The report, and your three decisions
+
+The report is built from what `npm run verify` and the run's `report.json` printed:
+
+- the per-ID table: `covered`, `partial`, `not automated` for every ID of the brief;
+- how many tests ran, passed, failed, failed as expected (known bugs), were flaky or skipped, and what the run cost;
+- reviewer findings that are still open, and anything that was not run.
+
+Then decide:
+
+1. **Each known bug** — is it a bug in the console, or did the test misread the brief? The reason text and the trace path are in the report. A wrong one is fixed by correcting the test, not by keeping the mark.
+2. **Each "not automated" reason** — is it true that this cannot be tested (missing data, a permission, another system, time that must pass)?
+3. **The open questions** — send them to the brief's author. When the brief changes, the tests and the `CLAUSES` entries of the changed IDs are rewritten; `npm run verify` names every clause that no longer matches.
+
+After that: read the diff (`git status` shows only `tests/<module>/`, the brief you saved, and perhaps new variable names in `.env.example` and the two CI files), set any new variables in `.env` and in CI, and commit. The next `npm run nightly` includes the module by itself. Send the per-ID table and the list of known bugs back to the brief's author.
+
+### 6. The rules it works under
+
+| Rule | Enforced by |
+|---|---|
+| Writes only under `tests/<module>/`, plus new variable names in `.env.example`, `.github/workflows/nightly.yml`, `azure-pipelines.yml` | the write guard, before the file is saved; the boundary check at the end |
+| The brief is never changed | the write guard; the boundary check compares it with the copy taken at the start |
+| **Agent-only:** no test id, no HTML tag, no selector, no locator in the module's files. The agent acts and reads the screen; an exact value is read with `agent.extract` and compared in code | the write guard; `npm run verify` (`agent-only:` problems), which also runs in CI |
+| No fixed wait, no unconditional skip, no raised retries, no hand-written expected failure | the same two |
+| Every test carries a brief ID and exactly one priority | `npm run verify` |
+| **Depth:** every clause of the brief — each step of a situation, its "Success looks like", each "Watch for" entry, each behaviour, each example's "Then" — is quoted word for word in `CLAUSES` with the test that checks it or the reason no test can | `npm run verify`; the reviewing agent reads each test next to its clauses |
+| Old test data is removed by code, never by the agent: `sweep<Module>()` in `tests/app/cleanup-<module>.ts` picks each record by its exact name, prefix and age | written by a person, outside the module; the setup only calls it |
+
+The write guard sees files written with Claude Code's Write and Edit tools. A file changed through a shell command is caught afterwards, by the boundary check and by `npm run verify`. The test pattern itself is in [docs/testing.md → "Agent-only modules"](docs/testing.md#agent-only-modules).
+
+### 7. If something goes wrong
+
+| What you see | Why, and what to do |
+|---|---|
+| `/add-module` is not offered | Claude Code was not started in this folder, or `.claude/skills/add-module/SKILL.md` is missing. Start it here; `/reload-skills` if the file was just added. |
+| "The guard is not running" at step 0 | The folder is not trusted in Claude Code, or `node` is not on the PATH Claude Code runs hooks with. Trust the folder, check `node -v`, start again. Do not go on without the guard. |
+| `node lib/brief.ts <module>` lists nothing | The brief's headings or table rows do not have the documented shape (`### SIT-TICKETS-01 — …`, `\| BEH-TICKETS-01 \| … \|`). That goes back to its author. |
+| `npm run verify -- <module>` says the module is not found | The module exists for `verify` once `tests/<module>/` holds its first `*.e2e.ts` — after step 1. |
+| Sign-in fails in the first run | `.env`: `APP_URL`, `APP_ADMIN_EMAIL`, the Mailosaur settings, the model key. `npm run smoke` shows the same failure without the command. |
+| A write is refused with "outside the boundary" | The guard is working. The agent reports what it needed; decide whether the shared code should change. |
+| `verify` reports `CLAUSES quotes "…", which the brief does not say in these words` | The quote was retyped, or the brief changed. Clauses are copied from `node lib/brief.ts <module>`. |
+| The same step fails again and again | Stop the run. The trace of the failing test is `.e2e/results/<test>/trace.md`. A step that cannot pass is reported as failing — that is an answer, not something to work around. |
+
+### 8. Time and cost
+
+Every action and every check in an agent-only module is a model call the first time; a passing `agent.act` step is replayed from the cache on later runs, a check is a model call every time. The setup creates its data through the agent, so it costs more than code would; cleanup is code and costs nothing. `npm run cost` shows what the last run cost. A whole module has not been timed yet; for scale, one regression run of IAM's 54 older-style tests took about 16 minutes, and writing a module runs every file at least once and a failing one again — plan for hours, not minutes, and keep the machine awake.
 
 ## Nightly report
 

@@ -56,7 +56,7 @@ test('a custom role cannot move on without a description',
 
 A **brief ID** has the shape `<KIND>-<MODULE>-<n>[.<n>]`, where `<MODULE>` is the module's folder name in upper case (`tests/iam` → `SIT-IAM-01`, `BEH-IAM-12`, `EX-IAM-07.2`). An ID is whatever appears in `docs/<module>/acceptance-brief.md` as a `### <id>` heading or as the first cell of a table row (`| <id> | … |`). A test may carry an ID from any module's brief (a Tickets test can cover IAM's `SIT-IAM-07`); a brief ID is covered once any test carries it.
 
-`npm run verify` checks all of this without opening the app (a misspelled tag would silently drop a test from its suite): tags, a smoke test per module, brief coverage, charters, and the `package.json` shortcuts. `npm test` = typecheck + verify; CI runs it before every run and on every push / pull request.
+`npm run verify` checks all of this without opening the app (a misspelled tag would silently drop a test from its suite): tags, a smoke test per module, brief coverage, the agent-only rule, charters, and the `package.json` shortcuts. `npm test` = typecheck + verify; CI runs it before every run and on every push / pull request.
 
 ## Life of a bug: exploratory → retest → regression
 
@@ -113,20 +113,86 @@ Create `tests/<module>/` — that is all. Suites, charters, verify and the night
 ```
 tests/<module>/
   <module>.ts            session name, data prefix, agent context
-  <module>.setup.e2e.ts  adminSignIn → sweep its own old data → create its test data → session.save
+  <module>.setup.e2e.ts  adminSignIn → remove its own old data → create its test data → session.save
   smoke.e2e.ts           `smoke` tests on the `admin` session (at least one — required)
   charters.ts            exploratory charters + the create forms for monkey
-  pages/  fixtures.ts    page objects (built on tests/app/ui.ts)
-  coverage.ts            brief IDs that cannot be automated, with the reason (`GAPS`)
+  coverage.ts            `GAPS`: brief IDs that cannot be automated, with the reason · `CLAUSES`: every clause of the brief → its test or a reason
   *.e2e.ts               tests — some tagged `sanity`
 docs/<module>/acceptance-brief.md   IDs `<KIND>-<MODULE>-<n>` (see "brief ID" above)
 ```
 
+A new module is **agent-only** (next section): no page objects. `tests/iam/` was written earlier, on page objects (`pages/`, `fixtures.ts`), and has no `CLAUSES`.
+
 - **Data:** its own prefix (`<module>-e2e`) and its own session name. Names come from `freshNames(prefix)` — new for every attempt, and the name carries its creation time.
-- **Cleanup:** the setup uses `sweep()` to remove old data with its prefix, but leaves anything younger than 3 hours alone — it may belong to a run in progress (the nightly, a run on another machine, an explorer). If something cannot be removed, the setup fails. Do not start two runs at the same time in one checkout: the test data a setup creates (such as IAM's `.e2e/iam-pool.json`) belongs to that checkout.
+- **Cleanup:** the setup removes old data with its prefix by calling the module's sweep in the kit (`tests/app/cleanup-<module>.ts`, built on `sweep()` in `tests/app/cleanup.ts`). That is code with the console's test ids, like sign-in: cleanup is destructive, repeats the same clicks for every record, and is not what any test asks. It leaves anything younger than 3 hours alone — it may belong to a run in progress (the nightly, a run on another machine, an explorer). If something cannot be removed, the setup fails. Do not start two runs at the same time in one checkout: they would share `.e2e/` and the module's saved session.
 - **Login:** `adminSignIn` (`tests/app/auth.ts`). Login is required: without `APP_ADMIN_EMAIL` and the Mailosaur settings the admin setup fails and the run is red — nothing is skipped silently.
-- **Shared code:** login, the UI kit, naming, cleanup and the console's own smoke tests are in `tests/app/`. If you need another module's page, import it from there (`tests/iam/pages/users.ts`).
+- **Shared code:** login, the UI kit, naming, cleanup and the console's own smoke tests are in `tests/app/`. It is code with locators on purpose (sign-in must not depend on a model) and is not a module's to change.
 - Finish with `npm run verify -- <module>`.
+
+## Agent-only modules
+
+Every module except `app` (the console kit) is agent-only: **its files name nothing of the page's markup** — no test id, no HTML tag, no selector, no locator. The list of exceptions is `CODE_MODULES` in `lib/agent-only.ts`.
+
+| To | Use | Model |
+|---|---|---|
+| do something | `agent.act('create a queue named {name} …', { params })` | yes; a passing step is replayed from the cache |
+| wait for a state | `agent.waitFor('the Queues list has loaded')` | when the screen changes |
+| check a meaning | `agent.assert('the list shows {name} with no members', { params })` | yes |
+| check an exact value, name or count | `agent.extract(…)` → a code `expect` on the value read; for a list of names, `namesShown()` from `tests/app/agent.ts` | reads; **code compares** |
+
+```ts
+import { expect, unique } from 'e2e';
+import { describe, test } from '@e2e-dev/web';
+import { namesShown } from '../app/agent.ts';
+import { openPage } from '../app/ui.ts';
+import { TICKETS_CONTEXT, TICKETS_SESSION, ticketsNames } from './tickets.ts';
+
+const data = ticketsNames(); // at the file's module scope: new names for every attempt
+
+describe('Tickets queues', { session: TICKETS_SESSION, agentContext: TICKETS_CONTEXT }, () => {
+  test('a new queue is listed', { tags: ['sanity', 'BEH-TICKETS-02', 'P1'] }, async ({ app, browser, screen, agent }) => {
+    const name = data.name('queue');
+    await openPage({ app, browser, screen }, '/'); // the kit: a clear failure here if the saved login was not accepted
+    await agent.act('open "Queues" from the left navigation and stop when that page is shown');
+
+    // When: one atomic goal that says where to stop
+    await agent.act('create a queue named {name} and stop when the Queues list is shown again', { params: { name: unique(name) } });
+
+    await agent.act('search the Queues list for {name}', { params: { name: unique(name) } });
+    // Then, first exactly: the agent reads, code compares
+    expect(await namesShown(agent, 'every queue name in the Queues table')).toContain(name);
+    // Then, by the agent: one look at the screen
+    await agent.assert('the Queues list shows {name} with no members', { params: { name: unique(name) } });
+  });
+});
+```
+
+- **The words in an instruction are the words on the screen** — the name of a page, a button, a field as a user reads it — and the words of the brief. Never an id, a tag or a position in the markup.
+- **A value that changes every run goes in `params` with `unique()`**, not into the instruction text: the instruction stays the same, so the recorded step is replayed (e2e docs: cache).
+- **An exact thing the brief states** (a name in a list, a count, a status, a limit) is checked with `agent.extract` + `expect`; the agent reads the value and code decides. `agent.assert` alone is for a meaning that several wordings would satisfy.
+- **The setup creates its data through the agent; it removes old data through code.** `adminSignIn` (the kit) signs in and data is created with `agent.act`. Old data is removed by `sweep<Module>()` from `tests/app/cleanup-<module>.ts` — the one place where a module's test ids are written down, and not a test. Asked to delete one record out of a list, the agent deleted another one, and at about 30 seconds and 400k tokens a record it could not clear 145 old test users (26 Nov 2026). Never ask the agent to choose what to delete.
+- **No workaround makes a test pass:** no fixed wait, no unconditional skip, no raised retries, no hand-written `fail`, no assertion made weaker than the brief. Where the app does not do what the brief says, the test asserts the brief and is marked `knownBug('<date>: <what was seen>', …)`.
+- **Every clause of the brief is accounted for** in `CLAUSES` (`tests/<module>/coverage.ts`): each step of a situation's story, its "Success looks like" and each "Watch for" entry; each behaviour; each example's "Then" — quoted from the brief word for word, with the title of the test that checks it or the reason no test can. `lib/brief.ts` lists the clauses; `npm run verify` fails on a clause with neither, and on a quote the brief does not contain.
+
+  ```ts
+  import type { ClauseMap } from '../../lib/brief.ts';
+
+  export const GAPS: Readonly<Record<string, string>> = {
+    'SIT-TICKETS-04': 'needs a mailbox the test can send from', // the whole item: no test at all
+  };
+
+  export const CLAUSES: ClauseMap = {
+    'BEH-TICKETS-01': {
+      'A ticket is in exactly one queue at a time; moving it removes it from the old queue at once.': { test: 'a moved ticket leaves the old queue' },
+    },
+    'SIT-TICKETS-01': {
+      'An email arrives and becomes a ticket in the Inbox queue.': { gap: 'needs a mailbox the test can send from' },
+      'Asha opens it, sets the category and assigns it to the Network team.': { test: 'an agent assigns a ticket to a team' },
+    },
+  };
+  ```
+
+`npm run verify` enforces the rule on every file of the module (`agent-only:` problems). `/add-module <module>` in Claude Code writes a module this way; its write guard refuses a file that breaks the rule before it is saved ([adding-a-module.md](adding-a-module.md)).
 
 ## Cost and the replay cache
 
