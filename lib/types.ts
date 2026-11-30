@@ -1,21 +1,30 @@
-export interface ExploreGoal {
-  /** Folder/report ke liye chhota naam: a-z, 0-9, - */
-  id: string;
-  /** Ek sentence: kahan jaana hai aur kis nazariye se */
-  goal: string;
-  /** 1–100, default 8 */
-  maxSteps?: number;
-  /** ms, 180000–7200000, default 600000 */
-  timeoutMs?: number;
-  /** Setup test ka session (jaise 'qa'); login configure na ho to goal skip */
-  session?: string;
-}
-
+/** The nightly pipeline: smoke gate → full run (regression + known bugs) → exploratory charters → monkey. docs/testing.md */
 export interface NightlyConfig {
   appName: string;
-  regression: { enabled: boolean; tags?: string[]; workers?: number };
-  explore: ExploreGoal[];
-  verdict: { failOnIssueSeverity: number; flakyIsWarning: boolean };
+  /**
+   * Each stage has its own time limit (`maxMinutes`): the night ends by itself and the report is always written —
+   * keep the CI job's timeout above the sum of them (a CI kill leaves no report).
+   * First gate: if smoke fails the other stages do not run (a broken build must not burn model calls).
+   */
+  smoke: { enabled: boolean; maxMinutes: number };
+  /** The whole suite in one run; known bugs (knownBug) are counted separately in the report. */
+  regression: { enabled: boolean; maxMinutes: number };
+  /**
+   * The night's exploration budget — more modules must not make the night longer, so the counts are fixed here:
+   * every night `charters` written charters (from all modules, rotating by seed) + `monkey.count` monkey.
+   */
+  explore: {
+    enabled: boolean;
+    /** How many written charters every night. */
+    charters: number;
+    /** Exploration steps of one charter (1–100), when the charter does not say. */
+    maxSteps: number;
+    /** Time limit of one charter, minutes (3–120). */
+    charterMinutes: number;
+    /** This many random monkey charters every night (0 = off), and the steps of each. */
+    monkey: { count: number; maxSteps: number };
+  };
+  verdict: { failOnIssueSeverity: number };
   failPipelineOn: 'red' | 'never';
   historyLimit: number;
 }
@@ -23,14 +32,19 @@ export interface NightlyConfig {
 export type Verdict = 'green' | 'yellow' | 'red';
 
 export interface PhaseRun {
-  kind: 'regression' | 'explore';
+  kind: 'smoke' | 'regression' | 'explore';
   id: string;
+  /** The name shown in the report; for explore, the charter's goal. */
   label: string;
   /** e2e output dir for this phase (relative to repo root) */
   outputDir: string;
   exitCode: number | null;
   durationMs: number;
   skipped?: string;
+  /** Explore: which module's charter, with which persona, written charter or monkey. */
+  module?: string;
+  persona?: string;
+  charter?: 'charter' | 'monkey';
 }
 
 export interface NightlyRunMeta {
@@ -40,6 +54,8 @@ export interface NightlyRunMeta {
   finishedAt: string;
   ciRunUrl?: string;
   model?: string;
+  /** The monkey charters' seed — give the same seed again to get the same routes. */
+  monkeySeed?: number;
   phases: PhaseRun[];
 }
 

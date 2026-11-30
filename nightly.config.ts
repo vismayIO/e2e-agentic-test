@@ -1,51 +1,45 @@
+import { env } from './lib/env.ts';
 import type { NightlyConfig } from './lib/types.ts';
 
 /**
- * Raat ko kya chalega — yahi file badlo.
+ * What runs at night and how much — change this file. Pipeline: docs/testing.md → "Nightly pipeline".
+ * The nightly always runs on all modules; for one module or one suite use `npm run suite -- …`.
  *
- * 1. regression : tests/ ke saare tests (`e2e run`)
- * 2. explore    : har goal pe AI agent app me ghoom ke bugs dhoondhta hai (`e2e explore`)
+ * 1. smoke      : tests tagged `smoke`. If it fails the other stages do not run.
+ * 2. regression : all tests in one run; known bugs (knownBug) are shown apart under "Known bugs" in the report.
+ * 3. explore    : some of the written charters (tests/<module>/charters.ts), then random monkey charters.
  *
- * Cost: explore ka har step model calls karta hai. maxSteps × goals = raat ka budget.
+ * Charters are not written here — they come from the modules. Here only what runs and the budget.
+ * Cost: every explore step makes model calls. (charters × maxSteps) + (monkey.count × monkey.maxSteps) = the night's
+ * budget — it does not grow with more modules; the seed (today's date) picks different charters every night.
  */
 const config: NightlyConfig = {
-  appName: process.env.APP_NAME?.trim() || 'My App',
+  appName: env('APP_NAME') ?? 'Motadata console',
 
-  regression: {
+  // Time limit of each stage (minutes). Their sum + install must stay under the CI job's timeout (now 10 + 45 + 6×8 = 103).
+  smoke: { enabled: true, maxMinutes: 10 },
+
+  regression: { enabled: true, maxMinutes: 45 },
+
+  explore: {
     enabled: true,
-    // Sirf kuch tags chalane ho to: tags: ['smoke', 'critical']  (ya env NIGHTLY_TAGS=smoke,critical)
-    tags: process.env.NIGHTLY_TAGS?.split(',').map((t) => t.trim()).filter(Boolean) ?? [],
-    workers: 2,
+    // This many written charters every night, from all modules
+    charters: 4,
+    // Steps of one charter, when the charter does not give its own maxSteps
+    maxSteps: 8,
+    // Time limit of one charter
+    charterMinutes: 8,
+    // The fuzzer on this many random create forms every night (0 = off), and the steps of each
+    monkey: { count: 2, maxSteps: 6 },
   },
-
-  explore: [
-    {
-      id: 'first-time-visitor',
-      goal: 'Explore the app like a first-time visitor: open the main pages, use navigation, search and forms, and report anything broken, wrong, or confusing',
-      maxSteps: 8,
-    },
-    {
-      id: 'forms-and-links',
-      goal: 'Hunt for broken forms, dead links, error messages, validation bugs, and broken layouts',
-      maxSteps: 6,
-    },
-    {
-      id: 'signed-in-user',
-      goal: 'As a signed-in user, explore the main features of the account and report any defect',
-      maxSteps: 8,
-      session: 'qa', // E2E_USER_QA_* set nahi hai to yeh goal skip hoga
-    },
-  ],
 
   verdict: {
-    // Is severity ya usse upar ka explore "issue" → RED. (5 critical, 4 high, 3 medium, 2 low, 1 trivial)
+    // An explore "issue" of this severity or higher → RED. (5 critical, 4 high, 3 medium, 2 low, 1 trivial)
     failOnIssueSeverity: 4,
-    // Flaky tests (retry pe pass) → YELLOW
-    flakyIsWarning: true,
   },
 
-  // Pipeline kab fail ho: 'red' (default) | 'never'
-  failPipelineOn: (process.env.NIGHTLY_FAIL_ON as 'red' | 'never') || 'red',
+  // When the pipeline fails: 'red' (default) | 'never' (env NIGHTLY_FAIL_ON=never)
+  failPipelineOn: env('NIGHTLY_FAIL_ON') === 'never' ? 'never' : 'red',
 
   historyLimit: 30,
 };
