@@ -49,13 +49,16 @@ Keep that one writer for the whole run and continue it by its agent id for each 
 - **The old files are the record, not the starting point.** They stay readable with `git show HEAD:tests/$ARGUMENTS/<file>`: what was tested, which ids were tagged, the reasons of the known bugs, the `GAPS`. As the first thing in step 1 the writer removes the old-style files from the working tree (page objects, fixtures, the old `*.e2e.ts`) and keeps what is still true and has no locator: `charters.ts`, `GAPS` in `coverage.ts`, the session, prefix and context in `$ARGUMENTS.ts`. Then the steps run as for a new module. Nothing is copied over: a known bug is marked again only after the new test has failed for that reason on the application.
 - **The three things of point 2** may be taken from the committed repo instead of asking again (the module file's context, the README's section on the module, `GAPS`). Show them to the user and say where each came from.
 
+**Two tenants.** The console is tested on an MSP tenant and on a direct customer's (`docs/testing.md` → "Tenants"); a run tests the one in `APP_TENANT` (`msp` when unset). Every gate that runs on the application runs on both, the second time with `APP_TENANT=direct`. The writer marks what only one tenant has with `onlyOn(…)`, and `coverage.ts` gets `TENANT_OF` for the brief's configurations.
+
 ## 1. Module file and smoke
 
 Give the writer the module name, the three things from step 0 word for word, and this step: `tests/$ARGUMENTS/$ARGUMENTS.ts` (session name, data prefix `$ARGUMENTS-e2e`, agent context with the page names and the "never touch" rules) and `smoke.e2e.ts` (each page opens from the navigation and shows real data; changes nothing; on the `admin` session).
 
-Gate: the static gate, then
+Gate: the static gate, then on each tenant
 ```bash
 npm run smoke -- $ARGUMENTS -- --headed
+APP_TENANT=direct npm run smoke -- $ARGUMENTS -- --headed --output .e2e/direct
 ```
 
 ## 2. Setup
@@ -74,6 +77,7 @@ For each area of the brief's "Expected behaviours" and the situations and exampl
 2. You run the static gate, then the file:
    ```bash
    npx e2e run tests/$ARGUMENTS/<file>.e2e.ts --headed --trace on
+   APP_TENANT=direct npx e2e run tests/$ARGUMENTS/<file>.e2e.ts --headed --trace on --output .e2e/direct
    ```
 3. Every test that did not pass goes back to the writer with its trace (`.e2e/results/<test>/trace.md`). It answers with one of three things, and you hold it to them: the test was wrong and now says what the brief says; the application does not do what the brief says, so the assertion stays and the test is marked `knownBug(...)`; or the brief is unclear, which is an open question. Collect known bugs and open questions as you go.
 
@@ -108,6 +112,7 @@ It must print `boundary: ok`. Anything it lists was changed outside the module o
 ```bash
 npm test
 npm run regression -- $ARGUMENTS -- --headed
+APP_TENANT=direct npm run regression -- $ARGUMENTS -- --headed --output .e2e/direct
 npm run cost
 ```
 

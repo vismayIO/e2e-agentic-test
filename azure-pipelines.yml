@@ -2,10 +2,10 @@
 #
 # Setup (once):
 #   1. Pipelines → Library → create the variable group "nightly-qa":
-#        APP_URL (required), APP_NAME
+#        Tenants (lib/tenant.ts): APP_URL_MSP, APP_URL_DIRECT (required), APP_NAME
 #        Model : AZURE_API_KEY 🔒, AZURE_RESOURCE_NAME, AZURE_OPENAI_DEPLOYMENT
 #                (or ANTHROPIC_API_KEY 🔒 / OPENAI_API_KEY 🔒)
-#        Login : APP_ADMIN_EMAIL, MAILOSAUR_SERVER_ID, MAILOSAUR_API_KEY 🔒 (all three required: the console admin's sign-in code —
+#        Login : APP_ADMIN_EMAIL_MSP, APP_ADMIN_EMAIL_DIRECT, MAILOSAUR_SERVER_ID, MAILOSAUR_API_KEY 🔒 (all required: each tenant's admin sign-in code —
 #                without them the admin setup fails, run red)
 #        Staging basic auth: BASIC_AUTH_USERNAME, BASIC_AUTH_PASSWORD 🔒   (optional)
 #        Notify: TEAMS_WEBHOOK_URL 🔒 / SLACK_WEBHOOK_URL 🔒               (optional)
@@ -36,10 +36,11 @@ parameters:
     displayName: 'Module, such as iam (empty = all). nightly always runs all modules.'
     type: string
     default: ' '
-  - name: appUrl
-    displayName: 'To run against another URL (empty = APP_URL from the variable group)'
+  - name: tenant
+    displayName: 'Which tenant (lib/tenant.ts). nightly always runs both.'
     type: string
-    default: ' '
+    default: msp
+    values: [msp, direct]
 
 variables:
   - group: nightly-qa
@@ -59,9 +60,10 @@ pool:
 jobs:
   - job: qa
     displayName: QA — ${{ parameters.suite }}
-    # The nightly's stages have their own time limits (nightly.config.ts: smoke 10 + regression 45 + 6 charters × 8 = 103 min);
+    # The nightly's stages have their own time limits (nightly.config.ts), on each of the two tenants: (smoke 10 + regression 45)
+    # × 2 + 6 charters split between them × 8 = 158 min;
     # the job timeout is above their sum + install — if CI kills the job, no report is written.
-    timeoutInMinutes: 130
+    timeoutInMinutes: 180
     steps:
       - checkout: self
         fetchDepth: 1
@@ -83,12 +85,14 @@ jobs:
         displayName: npm ci
 
       # Typecheck + verify (tags, brief coverage, charters): the app is not opened, no model call, no secret
-      # (only APP_URL and MAILOSAUR_SERVER_ID, which are read while tests are collected).
+      # (only the tenant's APP_URL_* and MAILOSAUR_SERVER_ID, which are read while tests are collected).
       # Catch a wrong tag or charter here, not in the middle of the night's run.
       - script: npm test
         displayName: npm test
         env:
-          APP_URL: ${{ coalesce(trim(parameters.appUrl), '$(APP_URL)') }}
+          APP_TENANT: ${{ parameters.tenant }}
+          APP_URL_MSP: $(APP_URL_MSP)
+          APP_URL_DIRECT: $(APP_URL_DIRECT)
           MAILOSAUR_SERVER_ID: $(MAILOSAUR_SERVER_ID)
 
       - task: Cache@2
@@ -106,7 +110,7 @@ jobs:
           - script: echo "##vso[build.addbuildtag]nightly"
             displayName: Tag run as nightly
 
-          # history.json of the previous nightly run, for the trend (not found on the first night — that is fine)
+          # <tenant>.json of the previous nightly run, for each tenant's trend (not found on the first night — that is fine)
           - task: DownloadPipelineArtifact@2
             displayName: Restore history
             continueOnError: true
@@ -135,15 +139,19 @@ jobs:
           MODULE: ${{ parameters.module }}
           # Secret variables do not reach env by themselves — they have to be mapped here.
           # One that is not in the variable group stays the literal "$(NAME)"; the config ignores it.
-          APP_URL: ${{ coalesce(trim(parameters.appUrl), '$(APP_URL)') }}
+          APP_TENANT: ${{ parameters.tenant }}
+          APP_URL_MSP: $(APP_URL_MSP)
+          APP_URL_DIRECT: $(APP_URL_DIRECT)
           APP_NAME: $(APP_NAME)
           AZURE_API_KEY: $(AZURE_API_KEY)
           AZURE_RESOURCE_NAME: $(AZURE_RESOURCE_NAME)
           AZURE_OPENAI_DEPLOYMENT: $(AZURE_OPENAI_DEPLOYMENT)
           ANTHROPIC_API_KEY: $(ANTHROPIC_API_KEY)
           OPENAI_API_KEY: $(OPENAI_API_KEY)
-          APP_ADMIN_EMAIL: $(APP_ADMIN_EMAIL)
-          APP_ADMIN_NAME: $(APP_ADMIN_NAME)
+          APP_ADMIN_EMAIL_MSP: $(APP_ADMIN_EMAIL_MSP)
+          APP_ADMIN_EMAIL_DIRECT: $(APP_ADMIN_EMAIL_DIRECT)
+          APP_ADMIN_NAME_MSP: $(APP_ADMIN_NAME_MSP)
+          APP_ADMIN_NAME_DIRECT: $(APP_ADMIN_NAME_DIRECT)
           MAILOSAUR_API_KEY: $(MAILOSAUR_API_KEY)
           # Optional (README → IAM): when not set only those tests are skipped
           IAM_SCIM_USER_EMAIL: $(IAM_SCIM_USER_EMAIL)

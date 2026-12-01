@@ -78,13 +78,13 @@ exploration: a few written charters  →  monkey (random create forms)
 report (HTML + summary) → verdict → Slack/Teams
 ```
 
-- The nightly always runs on all modules. For one module or one suite use `npm run suite -- …`.
+- The nightly always runs on all modules and on **every tenant**, one after the other (`lib/tenant.ts`): each tenant has its own smoke gate, regression and exploration, its own report (`nightly-report/<tenant>/`), trend and message, and `nightly-report/index.html` shows both verdicts. A tenant whose smoke fails stops only itself. Both tenants' settings are required: without them the nightly does not start. For one module, one suite or one tenant use `npm run suite -- …` with `APP_TENANT`.
 - **RED**: smoke fails, any setup fails, any regression test fails, a run errors (config / engine / model / a stage's time limit), or exploration reports a high/critical issue.
 - **YELLOW**: flaky tests (passed on retry), small issues / warnings, blocked or incomplete exploration, a run stopped with Ctrl-C, or a known bug that got fixed (the mark still has to be removed — good news about the app, so not RED).
 - A known bug that is still present does not change the verdict — it is already known.
 - All tests run in a single run because every `e2e` run executes its setups again (and so rebuilds each module's test data).
 - **Every stage has its own time limit** (`nightly.config.ts`: smoke, regression, each charter), so the night ends by itself and the report is always written. Keep the CI job timeout above the sum of those limits — when CI kills the job, no report is written.
-- **The exploration budget is fixed**, so the night does not get longer as modules are added: each night runs `explore.charters` of the written charters across all modules (picked by seed, so different every night) plus `explore.monkey.count` monkey forms. The seed is today's date (`YYYYMMDD`) and is printed in the report.
+- **The exploration budget is fixed**, so the night does not get longer as modules are added — and it is split between the tenants: each night runs `explore.charters` of the written charters across all modules (picked by seed, so different every night) plus `explore.monkey.count` monkey forms. The seed is today's date (`YYYYMMDD`) and is printed in the report.
 - Flags after `--` go to every stage's e2e run: `npm run nightly -- --headed`.
 
 What runs and how much is set in `nightly.config.ts`. Charters come from the modules; the config only holds the budget.
@@ -116,7 +116,7 @@ tests/<module>/
   <module>.setup.e2e.ts  adminSignIn → remove its own old data → create its test data → session.save
   smoke.e2e.ts           `smoke` tests on the `admin` session (at least one — required)
   charters.ts            exploratory charters + the create forms for monkey
-  coverage.ts            `GAPS`: brief IDs that cannot be automated, with the reason · `CLAUSES`: every clause of the brief → its test or a reason
+  coverage.ts            `GAPS`: brief IDs that cannot be automated, with the reason · `CLAUSES`: every clause of the brief → its test or a reason · `TENANT_OF`: each configuration → its tenant
   *.e2e.ts               tests — some tagged `sanity`
 docs/<module>/acceptance-brief.md   IDs `<KIND>-<MODULE>-<n>` (see "brief ID" above)
 ```
@@ -125,9 +125,26 @@ A new module is **agent-only** (next section): no page objects. `tests/iam/` was
 
 - **Data:** its own prefix (`<module>-e2e`) and its own session name. Names come from `freshNames(prefix)` — new for every attempt, and the name carries its creation time.
 - **Cleanup:** the setup removes old data with its prefix by calling the module's sweep in the kit (`tests/app/cleanup-<module>.ts`, built on `sweep()` in `tests/app/cleanup.ts`). That is code with the console's test ids, like sign-in: cleanup is destructive, repeats the same clicks for every record, and is not what any test asks. It leaves anything younger than 3 hours alone — it may belong to a run in progress (the nightly, a run on another machine, an explorer). If something cannot be removed, the setup fails. Do not start two runs at the same time in one checkout: they would share `.e2e/` and the module's saved session.
-- **Login:** `adminSignIn` (`tests/app/auth.ts`). Login is required: without `APP_ADMIN_EMAIL` and the Mailosaur settings the admin setup fails and the run is red — nothing is skipped silently.
+- **Login:** `adminSignIn` (`tests/app/auth.ts`). Login is required: without the tenant's admin email (`APP_ADMIN_EMAIL_MSP` / `_DIRECT`) and the Mailosaur settings the admin setup fails and the run is red — nothing is skipped silently.
 - **Shared code:** login, the UI kit, naming, cleanup and the console's own smoke tests are in `tests/app/`. It is code with locators on purpose (sign-in must not depend on a model) and is not a module's to change.
 - Finish with `npm run verify -- <module>`.
+
+## Tenants
+
+The console serves two kinds of tenant, each a deployment of its own with its own admin (`lib/tenant.ts`):
+
+| Tenant | What it is | Brief configurations |
+|---|---|---|
+| `msp` | A managed service provider: its own organization and the client organizations it serves | CFG-…-C, and the clients D, E, F |
+| `direct` | A direct customer: one organization, no clients | CFG-…-A, B |
+
+- **One run tests one tenant:** `APP_TENANT` (`msp` when unset). `APP_TENANT=direct npm run smoke -- -- --headed` runs the smoke on the direct tenant.
+- **What belongs to a tenant** is read from `<NAME>_<TENANT>`: `APP_URL_MSP`, `APP_ADMIN_EMAIL_DIRECT`, `APP_ADMIN_NAME_MSP`. The admin's saved login is `.auth/<tenant>-admin.json`; the replay cache keeps each tenant apart by its URL.
+- **A test is for every tenant unless it is marked.** What a direct customer does not have — client organizations, and access profiles (the MSP's way of giving roles, brief "Words used here") — is marked `onlyOn('msp')` from `lib/suites.ts`; on a direct run it is skipped with that reason. What only a direct customer has is `onlyOn('direct')`. Put the mark on the `describe` of a serial group: the runner refuses `skip` on its members. The mark follows the product, not the story: a situation is told in one kind of customer, while most of what it checks (people, roles, sessions) exists in both.
+- **Each configuration of a brief belongs to a tenant:** `TENANT_OF` in `tests/<module>/coverage.ts` (a client of an MSP lives in the MSP's tenant). `npm run verify` checks that every configuration is in it, that a test marked for one tenant carries no situation that is only on the other, and that a module has a `smoke` test on every tenant it is tested on.
+- **Charters and monkey forms** take the same `tenant` when they are about something only one tenant has (`tests/<module>/charters.ts`).
+- **The nightly runs both tenants**, one after the other ([below](#nightly-pipeline-npm-run-nightly)).
+- **Still open:** what a direct customer does in the organisation module (its own organization, SIT-OM-03) has no tests yet — on the direct tenant only its smoke runs; and the IAM setup gives the direct tenant's service-account owners nothing in place of the MSP's access profile, since what its owner picker asks has not been seen.
 
 ## Agent-only modules
 

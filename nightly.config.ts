@@ -16,7 +16,8 @@ import type { NightlyConfig } from './lib/types.ts';
 const config: NightlyConfig = {
   appName: env('APP_NAME') ?? 'Motadata console',
 
-  // Time limit of each stage (minutes). Their sum + install must stay under the CI job's timeout (now 10 + 45 + 6×8 = 103).
+  // Time limit of each stage (minutes), on each tenant. Their sum + install must stay under the CI job's timeout:
+  // now (10 + 45) × 2 tenants + 6 charters split between them × 8 = 158, job timeout 180.
   smoke: { enabled: true, maxMinutes: 10 },
 
   regression: { enabled: true, maxMinutes: 45 },

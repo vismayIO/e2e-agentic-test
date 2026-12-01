@@ -5,10 +5,13 @@ import type { E2EConfig } from 'e2e';
 import { type Persona, PERSONAS } from './lib/charters.ts';
 import { env } from './lib/env.ts';
 import { pickModel } from './lib/model.ts';
+import { type Tenant, tenant, tenantEnv, tenantVar } from './lib/tenant.ts';
 
-const APP_URL = env('APP_URL');
+/** The tenant this run tests (lib/tenant.ts): each has its own deployment and its own admin. */
+const TENANT = tenant();
+const APP_URL = tenantEnv('APP_URL');
 if (!APP_URL) {
-  throw new Error('Set APP_URL — the URL of the deployed Motadata console (see .env.example)');
+  throw new Error(`Set ${tenantVar('APP_URL')} — the URL of the ${TENANT} tenant's console (see .env.example)`);
 }
 
 // When the staging site is behind HTTP basic auth (optional)
@@ -24,8 +27,14 @@ const testInbox = env('MAILOSAUR_SERVER_ID');
  * agent gets this, `default` too — `e2e explore` without `--agent` runs on it. A module's vocabulary is in
  * the module's `agentContext`.
  */
+/** What kind of tenant the console is opened in: the one sentence of the context that differs between tenants. */
+const TENANT_CONTEXT: Record<Tenant, string> = {
+  msp: 'The app under test is the Motadata admin console ("Motadata Fusion") of a managed service provider (MSP), opened in the MSP view of its own organization (the MSP owner organization); its client organizations appear in organization pickers.',
+  direct: 'The app under test is the Motadata admin console ("Motadata Fusion") of a direct customer: one organization, with no client organizations.',
+};
+
 const CONSOLE_CONTEXT = [
-  'The app under test is the Motadata admin console ("Motadata Fusion"), opened in the MSP view of organization "motadata" (the MSP owner organization); client organizations such as "acme" appear in organization pickers.',
+  TENANT_CONTEXT[TENANT],
   'People sign in with their work email and a 6-digit code sent to it.',
   'A signed-in page has a left "Settings" navigation and a main area. The navigation lists its pages under section labels (People & Access, Administration, Customization, Discovery, Account); each entry is a button that opens that page.',
   'A list page has a search box and other list controls above a table. Clicking a table row opens that item, in a side drawer or on its own page; every row has a "Row actions" (⋯) menu.',

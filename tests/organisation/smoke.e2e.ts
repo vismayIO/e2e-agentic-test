@@ -4,6 +4,7 @@ import { namesShown } from '../app/agent.ts';
 import { ADMIN_SESSION } from '../app/auth.ts';
 import { openPage, pageLoaded } from '../app/ui.ts';
 import { ORGANISATION_CONTEXT } from './organisation.ts';
+import { onlyOn } from '../../lib/suites.ts';
 
 /**
  * Organisation smoke (docs/testing.md → "Smoke"): each organisation page opens from the navigation and shows real
@@ -17,14 +18,21 @@ import { ORGANISATION_CONTEXT } from './organisation.ts';
  */
 const PAGES = [
   {
-    page: 'Client Organizations', from: 'Organization attributes', lists: 'client organizations',
+    // A direct customer has no client list (brief SIT-OM-03, step 2).
+    page: 'Client Organizations', from: 'Organization attributes', lists: 'client organizations', tenant: 'msp',
     shown: 'the "Client organizations" heading is shown above a table of organizations',
     names: 'every organization name in the Client organizations table',
   },
   {
-    page: 'My Organization', lists: 'the MSP\'s own organization',
+    page: 'My Organization', lists: 'the MSP\'s own organization', tenant: 'msp',
     // Not the whole tab list: My Organization's "Contacts" tab is a known bug (clients.e2e.ts), and smoke must not depend on it.
     shown: 'the page shows an organization name as its heading, above its tabs, the first of them "Overview"',
+    names: 'the organization name in the page heading',
+  },
+  {
+    // A direct customer lands on its own organization, already Active (brief SIT-OM-03, step 1).
+    page: 'My Organization', lists: 'the customer\'s own organization', tenant: 'direct',
+    shown: 'the page shows an organization name as its heading',
     names: 'the organization name in the page heading',
   },
   {
@@ -36,7 +44,7 @@ const PAGES = [
 
 describe('Organisation smoke', { session: ADMIN_SESSION, tags: ['smoke', 'P0'], agentContext: ORGANISATION_CONTEXT }, () => {
   for (const { page, lists, shown, names, ...rest } of PAGES) {
-    test(`${page} opens from the navigation and shows ${lists}`, async ({ app, browser, screen, agent }) => {
+    test(`${page} opens from the navigation and shows ${lists}`, 'tenant' in rest ? onlyOn(rest.tenant) : {}, async ({ app, browser, screen, agent }) => {
       await openPage({ app, browser, screen }, '/'); // the kit: a clear failure here if the saved login was not accepted
       if ('from' in rest) {
         await agent.act(`open "${rest.from}" from the left navigation and stop when that page is shown; do not click anything else`);

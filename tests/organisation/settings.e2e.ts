@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { namesShown } from '../app/agent.ts';
 import { openPage, pageLoaded } from '../app/ui.ts';
 import { ORGANISATION_CONTEXT, ORGANISATION_SESSION, createFromEssentials, openClient, organisationNames, policyShown, portalAddress } from './organisation.ts';
+import { onlyOn } from '../../lib/suites.ts';
 
 /**
  * Brief area "Settings, structure and portals": BEH-OM-18, 19, 20, 22, 23, 24 and their situations and examples.
@@ -57,7 +58,7 @@ function csvFile(fileName: string, rows: readonly (readonly string[])[]): string
 /** Leave the Settings tab without saving and come back: what the policy then shows is what is saved. */
 const RELOAD_SETTINGS = 'leave without saving: open the "Overview" tab, discarding the changes if asked, then open the "Settings" tab again and stop when it has loaded';
 
-describe('Security policy', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }, () => {
+describe('Security policy', onlyOn('msp', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }), () => {
   test('security policy edits are a draft until saved', { tags: ['BEH-OM-18', 'SIT-OM-04', 'P1'], timeout: 6 * 60_000 }, async ({ app, browser, screen, agent }) => {
     const client = name('policy-draft');
     await openPage({ app, browser, screen }, '/');
@@ -113,7 +114,7 @@ describe('Security policy', { session: ORGANISATION_SESSION, agentContext: ORGAN
   });
 });
 
-describe('Allowed domains', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }, () => {
+describe('Allowed domains', onlyOn('msp', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }), () => {
   test('one allowed domain may sit on two organizations, and both stand', { tags: ['sanity', 'BEH-OM-19', 'SIT-OM-04', 'P1'], timeout: 8 * 60_000 }, async ({ app, browser, screen, agent }) => {
     const first = name('domain-a');
     const second = name('domain-b');
@@ -142,7 +143,7 @@ describe('Allowed domains', { session: ORGANISATION_SESSION, agentContext: ORGAN
   });
 });
 
-describe('Sites and departments', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }, () => {
+describe('Sites and departments', onlyOn('msp', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }), () => {
   test('site names are unique within an organization', { tags: ['BEH-OM-20', 'P1'], timeout: 6 * 60_000 }, async ({ app, browser, screen, agent }) => {
     const client = name('site-unique');
     const site = `${client} Branch`;
@@ -294,7 +295,7 @@ describe('Sites and departments', { session: ORGANISATION_SESSION, agentContext:
   });
 });
 
-describe('Portals and hostnames', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }, () => {
+describe('Portals and hostnames', onlyOn('msp', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }), () => {
   test('an organization has one primary portal, which cannot be deleted', { tags: ['BEH-OM-22', 'SIT-OM-05', 'P1'], timeout: 6 * 60_000 }, async ({ app, browser, screen, agent }) => {
     const client = name('primary-portal');
     await openPage({ app, browser, screen }, '/');
@@ -351,7 +352,7 @@ describe('Portals and hostnames', { session: ORGANISATION_SESSION, agentContext:
   });
 });
 
-describe('Organization attributes', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }, () => {
+describe('Organization attributes', onlyOn('msp', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }), () => {
   test('an attribute\'s type is picked first from twelve, Required and Default are separate, and the type never changes', { tags: ['sanity', 'BEH-OM-24', 'SIT-OM-13', 'P1'], timeout: 6 * 60_000 }, async ({ app, browser, screen, agent }) => {
     const attribute = name('attr-type');
     const client = name('attr-type-holder');

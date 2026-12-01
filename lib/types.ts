@@ -1,3 +1,5 @@
+import type { Tenant } from './tenant.ts';
+
 /** The nightly pipeline: smoke gate → full run (regression + known bugs) → exploratory charters → monkey. docs/testing.md */
 export interface NightlyConfig {
   appName: string;
@@ -54,7 +56,9 @@ export interface NightlyRunMeta {
   finishedAt: string;
   ciRunUrl?: string;
   model?: string;
-  /** The monkey charters' seed — give the same seed again to get the same routes. */
+  /** The tenant this night's report is about (lib/tenant.ts). */
+  tenant: Tenant;
+  /** The monkey charters' seed — give the same seed again to get the same routes (on the same tenant). */
   monkeySeed?: number;
   phases: PhaseRun[];
 }

@@ -267,7 +267,7 @@ ${knownBugsSection(bugs)}
 
 <section>
   <h2>AI exploration</h2>
-  ${meta.monkeySeed !== undefined ? `<p class="muted">Seed <span class="mono">${meta.monkeySeed}</span> — today's charters and monkey forms were picked with it. The same monkey forms again: <span class="mono">${esc(monkeyRerun(meta.monkeySeed))}</span></p>` : ''}
+  ${meta.monkeySeed !== undefined ? `<p class="muted">Seed <span class="mono">${meta.monkeySeed}</span> — today's charters and monkey forms were picked with it. The same monkey forms again: <span class="mono">${esc(monkeyRerun(meta.monkeySeed, meta.tenant))}</span></p>` : ''}
   ${s.explore.length ? s.explore.map(exploreSection).join('') : '<p class="muted">No exploration ran in this run. Charters: <span class="mono">tests/&lt;module&gt;/charters.ts</span></p>'}
   <p class="muted" style="font-size:13px">Findings are the agent's claims + screenshot evidence. Before filing a bug, check “Actual” against the screenshot.</p>
 </section>
@@ -322,6 +322,57 @@ export function renderMarkdown(meta: NightlyRunMeta, s: NightlySummary): string 
     lines.push('', '### Explore issues');
     for (const { x, f } of top.slice(0, 15)) lines.push(`- [${SEVERITY[f.severity] ?? f.severity}] **${f.title}**${f.path ? ` (\`${f.path}\`)` : ''} — _${x.id}_`);
   }
-  if (meta.monkeySeed !== undefined) lines.push('', `Seed ${meta.monkeySeed} — the same monkey forms again: \`${monkeyRerun(meta.monkeySeed)}\``);
+  if (meta.monkeySeed !== undefined) lines.push('', `Seed ${meta.monkeySeed} — the same monkey forms again: \`${monkeyRerun(meta.monkeySeed, meta.tenant)}\``);
   return lines.join('\n') + '\n';
+}
+
+/** One line of the overview: a tenant's night, and where its full report is. */
+export interface TenantNight { tenant: string; verdict: Verdict; reasons: string[]; href: string; appUrl: string }
+
+/**
+ * The night's overview (nightly-report/index.html): one banner per tenant, each linking to that tenant's report. The
+ * night's verdict is the worst of them. Same colors as the tenant reports, light and dark.
+ */
+export function renderOverview(appName: string, startedAt: string, nights: readonly TenantNight[], ciRunUrl?: string): string {
+  const order: Verdict[] = ['green', 'yellow', 'red'];
+  const worst = nights.reduce<Verdict>((v, n) => (order.indexOf(n.verdict) > order.indexOf(v) ? n.verdict : v), 'green');
+  const date = new Date(startedAt);
+  const banner = (n: TenantNight) => `
+  <a class="banner v-${n.verdict}" href="${esc(n.href)}">
+    <span class="ico">${VERDICT_ICON[n.verdict]}</span>
+    <div><div class="big">${esc(n.tenant)} tenant — ${VERDICT_LABEL[n.verdict]}</div>
+      <div class="muted mono">${esc(n.appUrl)}</div>
+      ${n.reasons.length ? `<ul>${n.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}</div>
+  </a>`;
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(appName)} — Nightly QA ${esc(date.toISOString().slice(0, 10))} — ${VERDICT_LABEL[worst]}</title>
+<style>
+:root{ --surface-0:#f4f4f1; --surface-1:#fcfcfb; --border:#e3e2dd; --ink:#0b0b0b; --ink-2:#52514e; --ink-3:#7a7974;
+  --good:#0ca30c; --warn:#fab219; --critical:#d03b3b; --accent:#2a62d4; color-scheme: light dark; }
+@media (prefers-color-scheme: dark){
+  :root{ --surface-0:#121211; --surface-1:#1a1a19; --border:#2e2e2c; --ink:#f0efec; --ink-2:#c3c2b7; --ink-3:#8f8e86; --accent:#7aa5ff; }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--surface-0);color:var(--ink);font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:1080px;margin:0 auto;padding:32px 20px 64px}
+a{color:var(--accent)} .muted{color:var(--ink-3)} .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px}
+h1{font-size:26px;margin:0 0 4px}
+.banner{display:flex;gap:16px;align-items:flex-start;margin:16px 0;padding:18px 20px;border-radius:12px;background:var(--surface-1);border:1px solid var(--border);border-left:6px solid var(--v);color:var(--ink);text-decoration:none}
+.banner .big{font-size:20px;font-weight:650}
+.banner .ico{display:inline-grid;place-items:center;flex:none;width:30px;height:30px;border-radius:50%;background:var(--v);color:#fff;font-weight:700}
+.banner ul{margin:8px 0 0;padding-left:18px;color:var(--ink-2)}
+.v-green{--v:var(--good)} .v-yellow{--v:var(--warn)} .v-red{--v:var(--critical)}
+</style>
+</head>
+<body><div class="wrap">
+  <header><h1>${esc(appName)} · Nightly QA — ${VERDICT_LABEL[worst]}</h1>
+  <div class="muted">${esc(date.toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }))}${ciRunUrl ? ` · <a href="${esc(ciRunUrl)}">CI run</a>` : ''} · every tenant, one after the other; open one for its full report</div></header>
+  ${nights.map(banner).join('')}
+</div></body>
+</html>
+`;
 }

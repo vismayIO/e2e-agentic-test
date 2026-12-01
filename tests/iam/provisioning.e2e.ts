@@ -5,7 +5,7 @@ import type { TestFixtures } from 'e2e';
 import { describe, test } from '@e2e-dev/web';
 import { z } from 'zod';
 import { parseCsv } from '../../lib/csv.ts';
-import { knownBug } from '../../lib/suites.ts';
+import { knownBug, onlyOn } from '../../lib/suites.ts';
 import { namesShown } from '../app/agent.ts';
 import { adminSignIn, signIn } from '../app/auth.ts';
 import { openPage } from '../app/ui.ts';
@@ -256,10 +256,10 @@ describe('IAM provisioning', { session: IAM_SESSION, agentContext: IAM_CONTEXT }
     expect(await emailsFound(agent, data.name('outside-'))).toEqual([]);
   });
 
-  test('the import in the MSP organisation offers an access-profile column instead of a role column', {
+  test('the import in the MSP organisation offers an access-profile column instead of a role column', onlyOn('msp', {
     tags: ['SIT-IAM-10', 'P2'],
     timeout: 3 * 60_000 + UPLOAD_WAIT, // the default 3 minutes, plus the wait before the upload
-  }, async ({ app, browser, screen, agent }) => {
+  }), async ({ app, browser, screen, agent }) => {
     const file = writeCsv('columns', [['first_name', 'last_name', 'email', 'role', 'access_profile'], ['E2E', `columns-${data.id}`, data.address('columns'), 'Approver', '']]);
     await openPage({ app, browser, screen }, '/');
 
@@ -276,11 +276,11 @@ describe('IAM provisioning', { session: IAM_SESSION, agentContext: IAM_CONTEXT }
 
   // Time limit: a disable, the import job, two readings of the Users list and one of a profile.
   // retries 0: it disables its pool user; a second attempt would start from a disabled person.
-  test('an import updates an existing person, who stays disabled and gains the profile in the file', {
+  test('an import updates an existing person, who stays disabled and gains the profile in the file', onlyOn('msp', {
     ...knownBug('27 Nov 2026 (run 7): a one-row file for an existing, disabled person (a new last name and an access profile) is not imported: "Import of <file> is complete: none of the file’s rows could be imported.", so the person is not updated ({ invited: 0, updated: 0, notImported: 1 })', 'SIT-IAM-10', 'BEH-IAM-10', 'EX-IAM-10.1', 'P1'),
     retries: 0,
     timeout: 8 * 60_000 + UPLOAD_WAIT,
-  }, async ({ app, browser, screen, agent }) => {
+  }), async ({ app, browser, screen, agent }) => {
     const member = poolUser('import');
     const renamed = `E2E renamed-${data.id}`;
     const file = writeCsv('member', [HEADER, ['E2E', `renamed-${data.id}`, member.email, ownersProfileName(), '']]);
@@ -346,11 +346,11 @@ describe('IAM provisioning', { session: IAM_SESSION, agentContext: IAM_CONTEXT }
    * (run 7); if this fails at the counts the same way, it is that bug, with no profile left out of the file.
    * retries 0: it gives its pool user a profile and renames them.
    */
-  test('an import adds the profile in the file to the ones the person holds and removes none', {
+  test('an import adds the profile in the file to the ones the person holds and removes none', onlyOn('msp', {
     tags: ['SIT-IAM-10', 'BEH-IAM-10', 'P1'],
     retries: 0,
     timeout: 10 * 60_000 + UPLOAD_WAIT,
-  }, async ({ app, browser, screen, agent }) => {
+  }), async ({ app, browser, screen, agent }) => {
     const person = poolUser('import-holder');
     const held = ownersProfileName();
     const extra = data.name('extra');

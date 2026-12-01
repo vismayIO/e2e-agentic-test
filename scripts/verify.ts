@@ -7,7 +7,11 @@
  * Takes every test from `e2e list --reporter json` (it counts tests, it does not open the app) and checks:
  *   tags     — only lib/suites.ts tags or an id from some module's brief; exactly one priority per test; a smoke
  *              test has no `bug` and either no session or the light `admin` one; a `bug` test is not in a serial group.
- *   smoke    — at least one `smoke` test per module (otherwise that module is outside the smoke gate).
+ *   smoke    — at least one `smoke` test per module on every tenant it is tested on (otherwise that module is
+ *              outside the smoke gate there).
+ *   tenant   — tests/<module>/coverage.ts maps every configuration of the brief to a tenant (`TENANT_OF`); a test
+ *              marked `onlyOn(…)` (lib/suites.ts, lib/tenant.ts) for one tenant does not carry a situation that is
+ *              only on the other one.
  *   brief    — every id in docs/<module>/acceptance-brief.md is a tag on some test (of any module), or is in
  *              tests/<module>/coverage.ts (`GAPS`) with a reason; both = "partial". An id in GAPS that is not
  *              in the brief is a problem. In an agent-only module every clause of every id is also accounted
@@ -24,10 +28,11 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { agentOnly, violations } from '../lib/agent-only.ts';
-import { type BriefItem, type ClauseMap, clauseProblems, idCodes, parseBrief } from '../lib/brief.ts';
+import { type BriefItem, type ClauseMap, clauseProblems, idCodes, parseBrief, parseConfigs, situationConfigs } from '../lib/brief.ts';
 import { PERSONAS, charters, moduleCharters, monkeyCharters } from '../lib/charters.ts';
 import { moduleFile, modules, resolveModules } from '../lib/modules.ts';
-import { BUG, PRIORITIES, RUNNABLE, SANITY, SMOKE } from '../lib/suites.ts';
+import { BUG, PRIORITIES, RUNNABLE, SANITY, SMOKE, TENANT_TAGS } from '../lib/suites.ts';
+import { type Tenant, TENANTS, isTenant } from '../lib/tenant.ts';
 import { ADMIN_SESSION } from '../tests/app/auth.ts';
 
 /** One test-target pair from `e2e list --reporter json` (e2e docs: reference/cli → e2e list). */
@@ -42,7 +47,7 @@ interface Pair {
   disposition: 'run' | 'skip' | 'filtered';
 }
 
-const FIXED_TAGS: readonly string[] = [SMOKE, SANITY, BUG, ...PRIORITIES];
+const FIXED_TAGS: readonly string[] = [SMOKE, SANITY, BUG, ...PRIORITIES, ...TENANT_TAGS];
 /** e2e docs (reference/runner): "goal is at most 2,000 characters". */
 const GOAL_LIMIT = 2000;
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -55,6 +60,56 @@ const name = (p: Pair) => `${p.file} › ${p.titlePath.join(' › ')}`;
 function briefItems(module: string): BriefItem[] {
   const brief = briefPath(module);
   return existsSync(brief) ? parseBrief(readFileSync(brief, 'utf8'), module) : [];
+}
+
+/** The tenants a test runs on: the one its `onlyOn` tag names, or every tenant. */
+const runsOn = (p: Pair): Tenant[] => {
+  const marked = p.tags.filter(isTenant);
+  return marked.length ? marked : [...TENANTS];
+};
+
+/**
+ * Which tenants each situation of a module belongs to: its "Where:" configurations, each mapped to a tenant by
+ * `TENANT_OF` in tests/<module>/coverage.ts. Returns the problems with that map as well.
+ */
+async function situationTenants(module: string): Promise<{ tenants: Map<string, Set<Tenant>>; problems: string[] }> {
+  const brief = briefPath(module);
+  const text = existsSync(brief) ? readFileSync(brief, 'utf8') : '';
+  const configs = parseConfigs(text, module);
+  const coverage = moduleFile(module, 'coverage.ts');
+  const { TENANT_OF: of = {} } = coverage
+    ? ((await import(pathToFileURL(coverage).href)) as { TENANT_OF?: Readonly<Record<string, string>> })
+    : {};
+  const problems = [
+    ...configs.filter((cfg) => !(cfg in of)).map((cfg) => `tenant: ${cfg} of ${brief} is not in TENANT_OF in tests/${module}/coverage.ts — say which tenant (${TENANTS.join(' / ')}) that kind of customer is on`),
+    ...Object.entries(of).filter(([cfg]) => !configs.includes(cfg)).map(([cfg]) => `tenant: TENANT_OF has ${cfg}, which is not a configuration of ${brief}`),
+    ...Object.entries(of).filter(([, t]) => !isTenant(t)).map(([cfg, t]) => `tenant: TENANT_OF gives ${cfg} the tenant "${t}"; it must be one of ${TENANTS.join(', ')}`),
+  ];
+  const tenants = new Map([...situationConfigs(text, module)].map(([sit, cfgs]) => [sit, new Set(cfgs.map((cfg) => of[cfg]).filter(isTenant))]));
+  return { tenants, problems };
+}
+
+/**
+ * Tenants (lib/tenant.ts): a test is marked for one tenant at most; a test marked for one tenant does not carry a
+ * situation that is not on that tenant (its "Where:" configurations); and the module has a smoke test on every
+ * tenant it is tested on. Which tests are marked follows the product, not the story: a situation is told in one kind
+ * of customer, while most of what it checks (people, roles, sessions) exists in both — only what one kind of tenant
+ * does not have (client organizations, access profiles) is marked `onlyOn('msp')`.
+ */
+function checkTenants(module: string, own: readonly Pair[], sitTenants: ReadonlyMap<string, ReadonlySet<Tenant>>, moduleTenants: readonly Tenant[]): string[] {
+  const tests = own.filter((p) => p.kind === 'test');
+  return [
+    ...tests.filter((p) => p.tags.filter(isTenant).length > 1).map((p) => `tenant: marked for more than one tenant; a test for every tenant has no mark — ${name(p)}`),
+    ...tests.flatMap((p) => p.tags.flatMap((tag) => {
+      const allowed = sitTenants.get(tag);
+      const on = runsOn(p);
+      return allowed?.size && !on.some((t) => allowed.has(t))
+        ? [`tenant: the test runs on the ${on.join(', ')} tenant only, and carries ${tag}, which is on the ${[...allowed].join(' and ')} tenant (its "Where:" configurations) — remove the tag or the mark: ${name(p)}`]
+        : [];
+    })),
+    ...moduleTenants.filter((t) => !tests.some((p) => p.tags.includes(SMOKE) && runsOn(p).includes(t)))
+      .map((t) => `smoke: the module has no \`${SMOKE}\` test that runs on the ${t} tenant — write one in tests/${module}/smoke.e2e.ts`),
+  ];
 }
 
 function checkTags(pairs: readonly Pair[], validIds: ReadonlySet<string>): string[] {
@@ -182,12 +237,20 @@ const known = modules();
 const briefs = new Map(known.map((module) => [module, briefItems(module)]));
 const validIds = new Set([...briefs.values()].flatMap((items) => items.map((i) => i.id)));
 
+// Every module's situations, by tenant: a test may carry another module's situation id.
+const tenantMaps = new Map(await Promise.all(known.map(async (module) => [module, await situationTenants(module)] as const)));
+const sitTenants = new Map([...tenantMaps.values()].flatMap(({ tenants }) => [...tenants]));
+
 const problems = new Map<string, string[]>();
 for (const module of mods) {
   const own = pairs.filter((p) => p.file.startsWith(`tests/${module}/`));
+  const { tenants, problems: tenantMap } = tenantMaps.get(module)!;
+  // A module is tested on the tenants its configurations are on; one without configurations, on every tenant.
+  const moduleTenants = TENANTS.filter((t) => !tenants.size || [...tenants.values()].some((set) => set.has(t)));
   problems.set(module, [
     ...checkTags(own, validIds),
-    ...(own.some((p) => p.kind === 'test' && p.tags.includes(SMOKE)) ? [] : [`smoke: the module has no \`${SMOKE}\` test — write tests/${module}/smoke.e2e.ts`]),
+    ...tenantMap,
+    ...checkTenants(module, own, sitTenants, moduleTenants),
     ...(await checkBrief(module, briefs.get(module)!, pairs)),
     ...checkAgentOnly(module),
     ...(await checkCharters(module)),

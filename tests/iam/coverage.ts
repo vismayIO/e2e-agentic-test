@@ -4,6 +4,20 @@ import { CLAUSES as LIFECYCLE } from './clauses-lifecycle.ts';
 import { CLAUSES as PROVISIONING } from './clauses-provisioning.ts';
 import { CLAUSES as SERVICE_ACCOUNTS } from './clauses-service-accounts.ts';
 import { CLAUSES as SESSIONS } from './clauses-sessions.ts';
+import type { Tenant } from '../../lib/tenant.ts';
+
+/**
+ * The tenant each configuration of the brief (part 5, "org type") is on (lib/tenant.ts). A client of an MSP lives in
+ * the MSP's tenant. `npm run verify` uses it to check that a situation's tests run only where that situation is.
+ */
+export const TENANT_OF: Readonly<Record<string, Tenant>> = {
+  'CFG-IAM-A': 'direct', // direct customer, day one
+  'CFG-IAM-B': 'direct', // direct customer with SCIM
+  'CFG-IAM-C': 'msp', // MSP organisation
+  'CFG-IAM-D': 'msp', // MSP client on SSO with JIT
+  'CFG-IAM-E': 'msp', // MSP client on LDAP
+  'CFG-IAM-F': 'msp', // MSP client, SSO-only
+};
 
 /**
  * Brief ids (docs/iam/acceptance-brief.md) the IAM suite does not automate, or only partly, and why.

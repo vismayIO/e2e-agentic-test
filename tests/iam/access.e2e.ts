@@ -2,7 +2,7 @@ import { expect, unique } from 'e2e';
 import type { TestFixtures } from 'e2e';
 import { describe, test } from '@e2e-dev/web';
 import { z } from 'zod';
-import { knownBug } from '../../lib/suites.ts';
+import { knownBug, onlyOn } from '../../lib/suites.ts';
 import { namesShown } from '../app/agent.ts';
 import { daysFromNow, openPage, shortDate } from '../app/ui.ts';
 import { adminSignIn, signIn } from '../app/auth.ts';
@@ -74,10 +74,10 @@ const PERSON_ROWS = z.object({ rows: z.array(z.object({ profile: z.string(), tea
 
 describe('IAM access profiles and roles', { session: IAM_SESSION, agentContext: IAM_CONTEXT }, () => {
   // Time limit: a profile made and given, a person's tab and its row actions: about eight agent steps.
-  test('an admin gives a person an access profile, and on the person only that row can be changed', {
+  test('an admin gives a person an access profile, and on the person only that row can be changed', onlyOn('msp', {
     tags: ['sanity', 'SIT-IAM-02', 'SIT-IAM-11', 'BEH-IAM-19', 'P1'],
     timeout: 6 * 60_000,
-  }, async ({ app, browser, screen, agent }) => {
+  }), async ({ app, browser, screen, agent }) => {
     const holder = poolUser('shared');
     const profile = data.name('person');
     await openPage({ app, browser, screen }, '/');
@@ -108,7 +108,7 @@ describe('IAM access profiles and roles', { session: IAM_SESSION, agentContext: 
     expect(items.map((item) => item.kind).sort(), items.map((item) => item.label).join(', ')).toEqual(['expiry', 'revoke']);
   });
 
-  test('an access profile is not saved with no roles or no organisations', { tags: ['SIT-IAM-02', 'P1'], timeout: 5 * 60_000 }, async ({ app, browser, screen, agent }) => {
+  test('an access profile is not saved with no roles or no organisations', onlyOn('msp', { tags: ['SIT-IAM-02', 'P1'], timeout: 5 * 60_000 }), async ({ app, browser, screen, agent }) => {
     const cases = [
       { profile: data.name('no-org'), choose: `the role "${ROLE}" and no organization` },
       { profile: data.name('no-role'), choose: `the organization "${ORGANISATION}" and no role` },
@@ -129,11 +129,11 @@ describe('IAM access profiles and roles', { session: IAM_SESSION, agentContext: 
     }
   });
 
-  test('a team\'s access profile shows read-only on a member\'s Access profiles tab', {
+  test('a team\'s access profile shows read-only on a member\'s Access profiles tab', onlyOn('msp', {
     tags: ['SIT-IAM-02', 'BEH-IAM-19', 'P1'],
     skip: !IAM_TEAM && 'IAM_TEAM / IAM_TEAM_MEMBER_EMAIL is not set',
     timeout: 6 * 60_000,
-  }, async ({ app, browser, screen, agent }) => {
+  }), async ({ app, browser, screen, agent }) => {
     const team = IAM_TEAM!;
     const profile = data.name('team');
     await openPage({ app, browser, screen }, '/');
@@ -167,7 +167,7 @@ describe('IAM access profiles and roles', { session: IAM_SESSION, agentContext: 
   });
 
   // EX-IAM-19.1's "Then" needs a client onboarded during the run; this test checks only BEH-IAM-19's "and says so".
-  test('a profile over "All organisations" says it includes organisations onboarded later', { tags: ['BEH-IAM-19', 'P1'] }, async ({ app, browser, screen, agent }) => {
+  test('a profile over "All organisations" says it includes organisations onboarded later', onlyOn('msp', { tags: ['BEH-IAM-19', 'P1'] }), async ({ app, browser, screen, agent }) => {
     const profile = data.name('all-orgs');
     await openPage({ app, browser, screen }, '/');
     await agent.act(LEAVE + 'open "Access profiles" from the left navigation and create an access profile named {profile} that carries the role {role} for all organizations, not for a list of named ones. In the form, choose {role} in the list of roles and close that list before you choose the organizations; choose the option that gives access to all organizations, then create the profile once. ' + ESCAPE + '. Stop when the profile has been created', {
@@ -181,10 +181,10 @@ describe('IAM access profiles and roles', { session: IAM_SESSION, agentContext: 
   const SAVE_AND_SHOW_DETAILS = 'press "Save changes" in this dialog to confirm the change, then, in the access profile\'s drawer that comes back, open its "Details" tab and stop when its roles and organizations are shown';
 
   // Time limit: a profile made and given, two edits with their impact dialogs and two readings of the holder.
-  test('a change to a held profile shows how many people it affects before saving and reaches the holder at once', {
+  test('a change to a held profile shows how many people it affects before saving and reaches the holder at once', onlyOn('msp', {
     tags: ['SIT-IAM-11', 'BEH-IAM-19', 'P1'],
     timeout: 8 * 60_000,
-  }, async ({ app, browser, screen, agent }) => {
+  }), async ({ app, browser, screen, agent }) => {
     const holder = poolUser('profile-edit'); // its profile's roles and organisations change
     const profile = data.name('edit');
     await openPage({ app, browser, screen }, '/');
@@ -228,10 +228,10 @@ describe('IAM access profiles and roles', { session: IAM_SESSION, agentContext: 
   });
 
   // Time limit: a profile made and given to two people, two readings, an extension and a revocation.
-  test('extending or revoking one holder\'s row leaves the other holder alone', {
+  test('extending or revoking one holder\'s row leaves the other holder alone', onlyOn('msp', {
     tags: ['SIT-IAM-08', 'SIT-IAM-11', 'BEH-IAM-19', 'P1'],
     timeout: 8 * 60_000,
-  }, async ({ app, browser, screen, agent }) => {
+  }), async ({ app, browser, screen, agent }) => {
     const extended = poolUser('profile-extend'); // its row is extended, then revoked
     const other = poolUser('shared'); // holds the profile and is never changed
     const profile = data.name('two-holders');
@@ -264,10 +264,10 @@ describe('IAM access profiles and roles', { session: IAM_SESSION, agentContext: 
   });
 
   // Time limit: a profile made and given, the delete dialog twice, a replacement form cancelled and one saved.
-  test('deleting a held profile shows who is affected, and a new replacement takes over only once it saves', {
+  test('deleting a held profile shows who is affected, and a new replacement takes over only once it saves', onlyOn('msp', {
     tags: ['BEH-IAM-20', 'SIT-IAM-11', 'P1'],
     timeout: 10 * 60_000,
-  }, async ({ app, browser, screen, agent }) => {
+  }), async ({ app, browser, screen, agent }) => {
     const holder = poolUser('shared'); // holds the profile, then its replacement; the person is not changed
     const profile = data.name('replace-me');
     const replacement = data.name('replacement');
@@ -341,10 +341,10 @@ describe('IAM access profiles and roles', { session: IAM_SESSION, agentContext: 
   });
 
   // Time limit: a role, a profile carrying it given to a person, the delete dialog and two readings.
-  test('deleting a role carried by a held profile can replace it with an existing role', {
+  test('deleting a role carried by a held profile can replace it with an existing role', onlyOn('msp', {
     ...knownBug('27 Nov 2026: in the "Delete role" dialog of a role carried by a held access profile ("1 access profile references only this role — revoked entirely; 1 member loses what it conferred."), "Replace with an existing role" is disabled: "Not available yet — moving the holders to another role is not built on this screen. Remove, or move them on each access profile first."', 'BEH-IAM-20', 'SIT-IAM-11', 'P1'),
     timeout: 8 * 60_000,
-  }, async ({ app, browser, screen, agent }) => {
+  }), async ({ app, browser, screen, agent }) => {
     const holder = poolUser('shared'); // holds the profile; the person is not changed
     const role = data.name('role');
     const profile = data.name('role-holder');
@@ -383,10 +383,10 @@ describe('IAM access profiles and roles', { session: IAM_SESSION, agentContext: 
 
   // Time limit: a role, a profile carrying it given to a person, the delete dialog with a new role built in it, and two readings.
   // A holder is needed: with a profile that nobody holds, the dialog said "Nothing holds this role today" (run 4).
-  test('deleting a role carried by a held profile can replace it with a new role', {
+  test('deleting a role carried by a held profile can replace it with a new role', onlyOn('msp', {
     ...knownBug('27 Nov 2026: in the "Delete role" dialog of a role an access profile carries, "Replace with a new role" is disabled: "Not available yet — moving the holders to another role is not built on this screen. Remove, or move them on each access profile first."', 'BEH-IAM-20', 'P1'),
     timeout: 9 * 60_000,
-  }, async ({ app, browser, screen, agent }) => {
+  }), async ({ app, browser, screen, agent }) => {
     const holder = poolUser('shared'); // holds the profile; the person is not changed
     const role = data.name('old-role');
     const replacement = data.name('new-role');
@@ -412,10 +412,10 @@ describe('IAM access profiles and roles', { session: IAM_SESSION, agentContext: 
 
   // Time limit: a role, three profiles, a holder, two readings as the admin, a sign-in by email code, three readings
   // as the second admin, and the admin's sign-in back: more than twenty steps.
-  test('an admin who reaches one organisation sees and is offered only the access profiles inside it', {
+  test('an admin who reaches one organisation sees and is offered only the access profiles inside it', onlyOn('msp', {
     tags: ['BEH-IAM-18', 'EX-IAM-18.1', 'BEH-IAM-16', 'SIT-IAM-11', 'P0'],
     timeout: 16 * 60_000,
-  }, async ({ app, browser, screen, agent }) => {
+  }), async ({ app, browser, screen, agent }) => {
     const fx = { app, browser, screen };
     const admin = poolUser('reach-admin'); // made a second admin, over the MSP organisation only
     const person = poolUser('shared'); // only the form that would give it a profile is opened; nothing is given
@@ -490,10 +490,10 @@ describe('IAM access profiles and roles', { session: IAM_SESSION, agentContext: 
   });
 
   // Time limit: a role, a profile carrying it given to a person, two edits of the role with their dialogs.
-  test('editing a role carried by a held profile shows how many people it affects before saving', {
+  test('editing a role carried by a held profile shows how many people it affects before saving', onlyOn('msp', {
     tags: ['SIT-IAM-11', 'BEH-IAM-19', 'P1'],
     timeout: 9 * 60_000,
-  }, async ({ app, browser, screen, agent }) => {
+  }), async ({ app, browser, screen, agent }) => {
     const holder = poolUser('role-edit'); // its access grows by one permission, then narrows again
     const role = data.name('edited-role');
     const profile = data.name('edited-role-holder');
@@ -520,10 +520,10 @@ describe('IAM access profiles and roles', { session: IAM_SESSION, agentContext: 
   });
 
   // Time limit: two profiles, a holder, two delete dialogs and four readings.
-  test('deleting a held profile can replace it with an existing one, and removing a profile takes it from its holder', {
+  test('deleting a held profile can replace it with an existing one, and removing a profile takes it from its holder', onlyOn('msp', {
     tags: ['BEH-IAM-20', 'P1'],
     timeout: 10 * 60_000,
-  }, async ({ app, browser, screen, agent }) => {
+  }), async ({ app, browser, screen, agent }) => {
     const holder = poolUser('shared'); // holds one test profile, then the other, then none of them; the person is not changed
     const old = data.name('replaced');
     const target = data.name('existing');
@@ -586,7 +586,7 @@ describe('IAM access profiles and roles', { session: IAM_SESSION, agentContext: 
     expect(await rolesListed(agent)).toContain(copy);
   });
 
-  test('an access profile nobody holds is deleted without a dialog', knownBug('27 Nov 2026: "Delete access profile" on a profile nobody holds opens a confirmation "Delete <name>?" ("No one holds it, so no one loses access.") with "Cancel" and "Delete access profile"', 'P2'), async ({ app, browser, screen, agent }) => {
+  test('an access profile nobody holds is deleted without a dialog', onlyOn('msp', knownBug('27 Nov 2026: "Delete access profile" on a profile nobody holds opens a confirmation "Delete <name>?" ("No one holds it, so no one loses access.") with "Cancel" and "Delete access profile"', 'P2')), async ({ app, browser, screen, agent }) => {
     const profile = data.name('unheld');
     await openPage({ app, browser, screen }, '/');
     await createProfile(agent, profile);

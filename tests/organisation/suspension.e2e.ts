@@ -2,6 +2,7 @@ import { expect, unique } from 'e2e';
 import { describe, test } from '@e2e-dev/web';
 import { z } from 'zod';
 import { daysFromNow, openPage, pageLoaded, shortDate } from '../app/ui.ts';
+import { onlyOn } from '../../lib/suites.ts';
 import {
   ORGANISATION_CONTEXT, ORGANISATION_SESSION, contactsShown, createFromEssentials, openClient, organisationNames,
   searchClients, sharedClient, slugShown, statusShown, suspendNow,
@@ -38,7 +39,7 @@ async function schedule(agent: Parameters<typeof suspendNow>[0], client: string,
   );
 }
 
-describe('A suspended client', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }, () => {
+describe('A suspended client', onlyOn('msp', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }), () => {
   test('a suspended client\'s configuration can be read but not changed', {
     tags: ['sanity', 'BEH-OM-11', 'EX-OM-11.1', 'SIT-OM-06', 'P0'],
     timeout: 8 * 60_000,
@@ -125,7 +126,7 @@ describe('A suspended client', { session: ORGANISATION_SESSION, agentContext: OR
   });
 });
 
-describe('Scheduled suspension', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }, () => {
+describe('Scheduled suspension', onlyOn('msp', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }), () => {
   test('a scheduled suspension keeps the client Active with a clock, and offers Suspend now and Cancel suspension', {
     tags: ['sanity', 'BEH-OM-12', 'SIT-OM-06', 'P1'],
     timeout: 6 * 60_000,
@@ -190,7 +191,7 @@ describe('Scheduled suspension', { session: ORGANISATION_SESSION, agentContext: 
   });
 });
 
-describe('Reactivation', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }, () => {
+describe('Reactivation', onlyOn('msp', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }), () => {
   test('reactivation brings back exactly what was there, with nothing to re-enter', {
     tags: ['sanity', 'BEH-OM-13', 'EX-OM-13.1', 'SIT-OM-06', 'P0'],
     timeout: 8 * 60_000,

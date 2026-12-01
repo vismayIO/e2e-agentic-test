@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { ADMIN_NAME } from '../app/auth.ts';
 import { openPage, pageLoaded } from '../app/ui.ts';
 import { ORGANISATION_CONTEXT, ORGANISATION_SESSION, contactsShown, createFromEssentials, openClient, organisationNames, suspendNow } from './organisation.ts';
+import { onlyOn } from '../../lib/suites.ts';
 
 /**
  * Brief area "Audit": BEH-OM-25. Each test makes its own client, does one kind of change on it and reads that
@@ -34,7 +35,7 @@ function afterCreate(entries: readonly Entry[]): Entry[] {
   return entries.slice(1);
 }
 
-describe('Audit log', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }, () => {
+describe('Audit log', onlyOn('msp', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }), () => {
   test('creating a client writes one audit entry saying who, when and what', { tags: ['sanity', 'BEH-OM-25', 'P0'], timeout: 5 * 60_000 }, async ({ app, browser, screen, agent }) => {
     const client = name('audit-create');
     await openPage({ app, browser, screen }, '/');

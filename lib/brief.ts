@@ -53,6 +53,32 @@ export function parseBrief(text: string, module: string): BriefItem[] {
 }
 
 /**
+ * The configurations of a brief (`CFG-<CODE>-<letter>`, part 5): every id that heads a `### ` section or a table
+ * row. Each is a kind of customer set-up, so it belongs to one kind of tenant (`TENANT_OF` in coverage.ts).
+ */
+export function parseConfigs(text: string, module: string): string[] {
+  const cfg = new RegExp(`^(?:### |\\| )(CFG-(?:${idCodes(module).join('|')})-[A-Z])(?= |$)`, 'gm');
+  return [...new Set([...text.matchAll(cfg)].map((m) => m[1]))];
+}
+
+/**
+ * The configurations each situation runs under: the CFG ids on its "Where:" line (up to the next `·`), such as
+ * `Where: CFG-IAM-C, CFG-IAM-B` or `Where: CFG-IAM-B; variant CFG-IAM-C`. Situations without one are absent.
+ */
+export function situationConfigs(text: string, module: string): Map<string, string[]> {
+  const codes = idCodes(module).join('|');
+  const heading = new RegExp(`^### (SIT-(?:${codes})-\\d+)(?= |$)`);
+  const cfg = new RegExp(`CFG-(?:${codes})-[A-Z]\\b`, 'g');
+  const where = new Map<string, string[]>();
+  let open: string | undefined;
+  for (const line of text.split('\n')) {
+    if (line.startsWith('#')) open = line.match(heading)?.[1];
+    else if (open && !where.has(open) && /Where:/.test(line)) where.set(open, [...new Set(line.split('Where:')[1].split('·')[0].match(cfg) ?? [])]);
+  }
+  return where;
+}
+
+/**
  * Brief → test traceability at clause level. Every clause of every item is in `clauses` with a test or a reason —
  * except an item that is in `gaps` and has no test at all (the whole item cannot be automated). A key of
  * `clauses` must be a clause of the brief, word for word: requirements are quoted, never rewritten.
@@ -127,5 +153,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2]) {
     'EX-TICKETS-01.1': { 'Inbox no longer lists it.': { gap: ' ' } },
     'BEH-TICKETS-09': {},
   }, titles).length, 1 + 5 + 3 + 1);
+  assert.deepEqual(parseConfigs(brief, 'tickets'), ['CFG-TICKETS-A']);
+  const where = situationConfigs([
+    '### SIT-TICKETS-01 — "one"', '**Who:** Asha  ·  Where: CFG-TICKETS-A  ·  Journeys: T-1',
+    '### SIT-TICKETS-02 — "two"', '**Who:** Ravi  ·  Where: CFG-TICKETS-B; variant CFG-TICKETS-C  ·  Journeys: CFG-TICKETS-D',
+    '### BEH-TICKETS-01 — not a situation', 'Where: CFG-TICKETS-A',
+  ].join('\n'), 'tickets');
+  assert.deepEqual([...where], [['SIT-TICKETS-01', ['CFG-TICKETS-A']], ['SIT-TICKETS-02', ['CFG-TICKETS-B', 'CFG-TICKETS-C']]]);
   console.log('brief ok');
 }

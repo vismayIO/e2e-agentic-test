@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { expect, unique, type TestFixtures } from 'e2e';
 import { z } from 'zod';
 import { freshNames } from '../../lib/names.ts';
+import { tenant } from '../../lib/tenant.ts';
 
 /**
  * Organisation module: brief docs/organisation/acceptance-brief.md. Login, UI kit, naming and cleanup are shared
@@ -32,15 +33,22 @@ export const sharedClient = (): SharedClient => JSON.parse(readFileSync(DATA_FIL
  * `agentContext` on every organisation describe: its pages (names as the navigation showed them on 27 Nov 2026),
  * vocabulary and "never touch" rules. What holds for the whole console is in e2e.config.ts.
  */
-export const ORGANISATION_CONTEXT = [
-  'The organization pages are under "Administration" in the navigation: "Client Organizations" (the list of client organizations, headed "Client organizations", with a "Create organization" button) and "My Organization" (the MSP\'s own organization). "Organization attributes" is under "Customization".',
-  'A client organization\'s page has the tabs Overview, Details, Settings, Branding, Sites & Departments and Contacts. A page\'s audit log is opened from its "View audit log" link.',
-  'Create organization is a form of steps; its first step, Essentials, holds the name, the contact email and the portal slug.',
-  `Test data is only a client organization whose name starts with "${ORGANISATION_PREFIX}-", what it holds, and an organization attribute whose name starts with "${ORGANISATION_PREFIX}-": it may be created, changed, suspended and reactivated where the instruction says so. Never offboard any organization.`,
-  'Every other client organization, "acme" among them, every other attribute, and My Organization are opened only to read them: never change, suspend or offboard them.',
-  'Never click a summary or count card unless the instruction names it.',
-  'The console is a single-page app: never close the tab or the browser and never reload the page; move only through the navigation and the page\'s own controls, and never open an address yourself.',
-].join(' ');
+export const ORGANISATION_CONTEXT = (tenant() === 'msp'
+  ? [
+    'The organization pages are under "Administration" in the navigation: "Client Organizations" (the list of client organizations, headed "Client organizations", with a "Create organization" button) and "My Organization" (the MSP\'s own organization). "Organization attributes" is under "Customization".',
+    'A client organization\'s page has the tabs Overview, Details, Settings, Branding, Sites & Departments and Contacts. A page\'s audit log is opened from its "View audit log" link.',
+    'Create organization is a form of steps; its first step, Essentials, holds the name, the contact email and the portal slug.',
+    `Test data is only a client organization whose name starts with "${ORGANISATION_PREFIX}-", what it holds, and an organization attribute whose name starts with "${ORGANISATION_PREFIX}-": it may be created, changed, suspended and reactivated where the instruction says so. Never offboard any organization.`,
+    'Every other client organization, "acme" among them, every other attribute, and My Organization are opened only to read them: never change, suspend or offboard them.',
+    'Never click a summary or count card unless the instruction names it.',
+    'The console is a single-page app: never close the tab or the browser and never reload the page; move only through the navigation and the page\'s own controls, and never open an address yourself.',
+  ]
+  // A direct customer (brief SIT-OM-03): one organization, no client list, no Suspend or Offboard, no contacts, no tags.
+  : [
+    'This is a direct customer: it has one organization, "My Organization", and no client organizations. My Organization is opened only to read it, unless the instruction names a change.',
+    'Never click a summary or count card unless the instruction names it.',
+    'The console is a single-page app: never close the tab or the browser and never reload the page; move only through the navigation and the page\'s own controls, and never open an address yourself.',
+  ]).join(' ');
 
 // ---- Steps every file takes. The agent acts and reads; code compares. ----
 

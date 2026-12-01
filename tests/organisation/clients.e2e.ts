@@ -3,7 +3,7 @@ import { describe, test } from '@e2e-dev/web';
 import { z } from 'zod';
 import { namesShown } from '../app/agent.ts';
 import { openPage, pageLoaded } from '../app/ui.ts';
-import { knownBug } from '../../lib/suites.ts';
+import { knownBug, onlyOn } from '../../lib/suites.ts';
 import {
   CANCEL_CREATE, ORGANISATION_CONTEXT, ORGANISATION_SESSION, SKIP_SETUP, contactsShown, createFromEssentials, marksShown, openClient,
   organisationNames, policyShown, portalAddress, rowsShown, searchClients, sharedClient, slugInForm, slugShown, startCreate,
@@ -31,7 +31,7 @@ const HEALTH = z.object({ done: z.number(), items: z.array(z.string()) });
 const healthShown = async (agent: Parameters<typeof marksShown>[0]) =>
   agent.extract('on the "Configuration health" card: how many of its items are done, as a number, and the name of every item it counts, each exactly as written', { schema: HEALTH });
 
-describe('Creating clients', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }, () => {
+describe('Creating clients', onlyOn('msp', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }), () => {
   test('a create cancelled halfway through leaves nothing behind', { tags: ['sanity', 'BEH-OM-03', 'SIT-OM-01', 'P1'] }, async ({ app, browser, screen, agent }) => {
     const client = name('cancelled');
     const reuser = name('slug-reuser');
@@ -153,7 +153,7 @@ describe('Creating clients', { session: ORGANISATION_SESSION, agentContext: ORGA
     });
 });
 
-describe('Portal slugs', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }, () => {
+describe('Portal slugs', onlyOn('msp', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }), () => {
   // SIT-OM-01 step 1: "Gamma Solutions" fills in as gamma-solutions. Nothing is created.
   test('the slug fills in from the name', { tags: ['sanity', 'SIT-OM-01', 'P1'] }, async ({ app, browser, screen, agent }) => {
     const client = name('Gamma Co');
@@ -251,7 +251,7 @@ describe('Portal slugs', { session: ORGANISATION_SESSION, agentContext: ORGANISA
   });
 });
 
-describe('Finding clients', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }, () => {
+describe('Finding clients', onlyOn('msp', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }), () => {
   test('the client list holds every status until a status is picked, and the Suspended filter shows only suspended clients', {
     tags: ['sanity', 'BEH-OM-07', 'SIT-OM-11', 'P1'],
     timeout: 6 * 60_000,
@@ -376,7 +376,7 @@ describe('Finding clients', { session: ORGANISATION_SESSION, agentContext: ORGAN
   });
 });
 
-describe('Contacts', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }, () => {
+describe('Contacts', onlyOn('msp', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }), () => {
   test('a client has one primary contact, made from the Essentials email', { tags: ['sanity', 'BEH-OM-10', 'P1'] }, async ({ app, browser, screen, agent }) => {
     const shared = sharedClient();
     await openPage({ app, browser, screen }, '/');

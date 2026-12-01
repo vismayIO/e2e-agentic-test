@@ -1,4 +1,5 @@
 import type { ClauseMap } from '../../lib/brief.ts';
+import type { Tenant } from '../../lib/tenant.ts';
 
 /**
  * Coverage of docs/organisation/acceptance-brief.md (OM and IEI ids).
@@ -26,6 +27,19 @@ const SCENE = 'sets the scene: nothing to check';
 const SITES_IMPORT = 'a sites import of 300 rows takes the 296 good ones while the admin keeps working, and gives a reason beside each bad row';
 const SITES_IMPORT_ACTOR = `the import is run by the MSP admin on a client of the test's own, not by Ajay, Finserve's own admin: Ajay's side ${CLIENT_ADMIN}`;
 const FULL_CREATE = 'a client exists once Save & create organization is pressed after every step';
+/**
+ * The tenant each configuration of the brief (part 5) is on (lib/tenant.ts). A client of an MSP, and its own admin,
+ * live in the MSP's tenant. `npm run verify` uses it to check that a situation's tests run only where that situation is.
+ */
+export const TENANT_OF: Readonly<Record<string, Tenant>> = {
+  'CFG-OM-A': 'direct', // direct customer
+  'CFG-OM-B': 'msp', // MSP with many clients
+  'CFG-OM-C': 'msp', // whitelabelled client
+  'CFG-OM-D': 'msp', // the client's own admin
+  'CFG-OM-E': 'msp', // the MSP's own organization
+  'CFG-OM-F': 'msp', // a client set up in a hurry
+};
+
 /** What the full create fills in and reads back after its one save. */
 const FULL_CREATE_CHECKS = `"${FULL_CREATE}" fills business details (website, industry, employee range), lowers the session timeout in the security policy, adds an allowed domain, a first site as headquarters, a theme color and a tag, presses Save & create organization once, and reads back after the save the client in the list, its website, its tag, its allowed domain, its lowered session timeout and its one site marked as the headquarters; the theme color, the industry and the employee range are not read back`;
 

@@ -2,7 +2,7 @@ import { expect, unique } from 'e2e';
 import type { TestFixtures } from 'e2e';
 import { describe, test } from '@e2e-dev/web';
 import { z } from 'zod';
-import { knownBug } from '../../lib/suites.ts';
+import { knownBug, onlyOn } from '../../lib/suites.ts';
 import { namesShown } from '../app/agent.ts';
 import { daysFromNow, openPage, shortDate } from '../app/ui.ts';
 import { DISABLED_STATUS, IAM_CONTEXT, IAM_SESSION, INVITE_BY_EMAIL, iamNames, poolUser } from './iam.ts';
@@ -106,7 +106,7 @@ describe('IAM lifecycle', { session: IAM_SESSION, agentContext: IAM_CONTEXT }, (
   });
 
   /** One person, in this order: disable, who did it → enable, with their access profile → disabled first and the delete lock → delete → invited again. */
-  describe('a person brought back, then deleted', { serial: true, retries: 0, tags: ['SIT-IAM-07', 'BEH-IAM-12', 'P1'] }, () => {
+  describe('a person brought back, then deleted', onlyOn('msp', { serial: true, retries: 0, tags: ['SIT-IAM-07', 'BEH-IAM-12', 'P1'] }), () => {
     const profile = data.name('kept');
 
     // Time limit: a profile made and given, two readings of the tab, a disable and an enable: about ten agent steps.

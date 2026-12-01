@@ -3,6 +3,7 @@ import { describe, test } from '@e2e-dev/web';
 import { z } from 'zod';
 import { openPage, pageLoaded } from '../app/ui.ts';
 import { ORGANISATION_CONTEXT, ORGANISATION_SESSION } from './organisation.ts';
+import { onlyOn } from '../../lib/suites.ts';
 
 /**
  * Brief area "Boundaries and permissions": BEH-OM-01, BEH-OM-02, BEH-OM-08 and their situations and examples.
@@ -15,7 +16,7 @@ import { ORGANISATION_CONTEXT, ORGANISATION_SESSION } from './organisation.ts';
 const ITEMS = z.object({ items: z.array(z.string()) });
 const STATUS = z.object({ status: z.string() });
 
-describe('My Organization', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }, () => {
+describe('My Organization', onlyOn('msp', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }), () => {
   test('My Organization offers no Suspend and no Offboard', { tags: ['sanity', 'BEH-OM-08', 'EX-OM-08.1', 'SIT-OM-11', 'P0'] }, async ({ app, browser, screen, agent }) => {
     await openPage({ app, browser, screen }, '/');
     await agent.act('open "My Organization" from the left navigation, open its "Organization actions" menu, and stop with that menu open; choose nothing');

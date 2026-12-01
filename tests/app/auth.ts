@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { expect } from 'e2e';
-import { env } from '../../lib/env.ts';
 import { latestCode, mailosaurConfigured } from '../../lib/mailosaur.ts';
+import { tenant, tenantEnv, tenantVar } from '../../lib/tenant.ts';
 import type { Ctx } from './ui.ts';
 
 /**
@@ -12,14 +12,14 @@ import type { Ctx } from './ui.ts';
  * so the session a setup saves opens signed in, in tests and in `e2e explore` alike.
  *
  * A session lives for one run only, and each run (and each module's setup) should not ask for a new OTP, so
- * the login state is also written to `.auth/admin.json`: the next setup applies that first, and a new OTP is
+ * the login state is also written to `.auth/<tenant>-admin.json`: the next setup applies that first, and a new OTP is
  * needed only once it has expired. `.auth/` is gitignored: it holds tokens. Setups run at the same time in
  * separate worker processes, so the file is written atomically and the OTP login happens inside a lock
  * (`adminSignIn`).
  */
 
 /** The admin's display name, as the app shows it ("Invited by", "Disabled by", owner). */
-export const ADMIN_NAME = env('APP_ADMIN_NAME') ?? 'Test User';
+export const ADMIN_NAME = tenantEnv('APP_ADMIN_NAME') ?? 'Test User';
 
 /**
  * The light signed-in session: the admin login only, no test data (made by `admin.setup.e2e.ts`). Smoke tests
@@ -34,9 +34,9 @@ export const ADMIN_SESSION = 'admin';
  * Not at config load, so that `e2e list` and `npm run verify` run without secrets.
  */
 function adminEmail(): string {
-  const email = env('APP_ADMIN_EMAIL');
+  const email = tenantEnv('APP_ADMIN_EMAIL');
   if (!email || !mailosaurConfigured()) {
-    throw new Error('set APP_ADMIN_EMAIL, MAILOSAUR_API_KEY and MAILOSAUR_SERVER_ID for the admin login (see .env.example)');
+    throw new Error(`set ${tenantVar('APP_ADMIN_EMAIL')}, MAILOSAUR_API_KEY and MAILOSAUR_SERVER_ID for the ${tenant()} tenant's admin login (see .env.example)`);
   }
   return email;
 }
@@ -96,7 +96,8 @@ export async function completeWelcome({ screen, browser }: Pick<Ctx, 'browser' |
 type Cookie = Awaited<ReturnType<Ctx['browser']['cookies']>>[number];
 interface AuthState { cookies: Cookie[]; local: Record<string, string> }
 
-const ADMIN_AUTH = '.auth/admin.json';
+/** One file per tenant: each tenant has its own admin, and one tenant's tokens mean nothing on the other. */
+const ADMIN_AUTH = `.auth/${tenant()}-admin.json`;
 
 /** The current browser's login: cookies + localStorage. */
 async function captureAuth({ browser }: Pick<Ctx, 'browser'>): Promise<AuthState> {
@@ -130,7 +131,7 @@ async function reuseAdminLogin(fx: Ctx): Promise<boolean> {
   return signedIn(fx);
 }
 
-const ADMIN_LOCK = '.auth/admin.lock';
+const ADMIN_LOCK = `.auth/${tenant()}-admin.lock`;
 /** A live lock holder lets go within this: a second look at the saved login + one OTP login, with their timeouts. */
 const LOCK_WAIT_MS = 3 * 60_000;
 

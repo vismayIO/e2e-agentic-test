@@ -84,7 +84,7 @@ export const where = (t: TestRef): string => `${t.file}${t.line ? `:${t.line}` :
 export const passedOfTotal = (r: RunView): string => `${r.passed}/${r.total}${r.skippedTests ? ` · ${r.skippedTests} skipped` : ''}`;
 
 /** The command that reruns the nightly's monkey charters with the same seed (the nightly runs on all modules; so does this). */
-export const monkeyRerun = (seed: number): string => `MONKEY_SEED=${seed} npm run monkey`;
+export const monkeyRerun = (seed: number, tenant: string): string => `APP_TENANT=${tenant} MONKEY_SEED=${seed} npm run monkey`;
 
 function readReport(dir: string): Report | undefined {
   const file = join(dir, 'report.json');

@@ -4,6 +4,7 @@ import { namesShown } from '../app/agent.ts';
 import { ADMIN_SESSION } from '../app/auth.ts';
 import { openPage } from '../app/ui.ts';
 import { IAM_CONTEXT } from './iam.ts';
+import { onlyOn } from '../../lib/suites.ts';
 
 /**
  * IAM's smoke (docs/testing.md → "Smoke"): is the build alive? Every IAM page opens from the left navigation
@@ -21,13 +22,14 @@ const PAGES = [
   { page: 'Service accounts', lists: 'service accounts', names: 'every service account name in the Service accounts table' },
   { page: 'Teams', lists: 'teams', names: 'every team name in the Teams table' },
   { page: 'Roles', lists: 'roles', names: 'every role name in the Roles table' },
-  { page: 'Access profiles', lists: 'access profiles', names: 'every access profile name in the Access profiles table' },
+  // Access profiles are the MSP's way of giving roles over client organizations: a direct customer has none.
+  { page: 'Access profiles', lists: 'access profiles', names: 'every access profile name in the Access profiles table', tenant: 'msp' },
   { page: 'My sessions', lists: 'sessions', names: 'the device and browser of every session under "Active sessions" on the My sessions page' },
 ] as const;
 
 describe('IAM smoke', { session: ADMIN_SESSION, tags: ['smoke', 'P0'], agentContext: IAM_CONTEXT }, () => {
-  for (const { page, lists, names } of PAGES) {
-    test(`${page} opens from the navigation and lists ${lists}`, async ({ app, browser, screen, agent }) => {
+  for (const { page, lists, names, ...rest } of PAGES) {
+    test(`${page} opens from the navigation and lists ${lists}`, 'tenant' in rest ? onlyOn(rest.tenant) : {}, async ({ app, browser, screen, agent }) => {
       await openPage({ app, browser, screen }, '/'); // the kit: a clear failure here if the saved login was not accepted
 
       await agent.act(`open "${page}" from the left navigation and stop when that page is shown; do not click anything else`);

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { ADMIN_NAME } from '../app/auth.ts';
 import { openPage } from '../app/ui.ts';
 import { IAM_CONTEXT, IAM_SESSION, ownersProfileGrantedOn, ownersProfileName, poolUser } from './iam.ts';
+import { onlyOn } from '../../lib/suites.ts';
 
 /**
  * What an auditor reads in the console about who gave access.
@@ -18,7 +19,7 @@ const ROWS = z.object({
   rows: z.array(z.object({ profile: z.string(), givenBy: z.string(), givenOn: z.string() })),
 });
 
-describe('IAM audit', { session: IAM_SESSION, agentContext: IAM_CONTEXT }, () => {
+describe('IAM audit', onlyOn('msp', { session: IAM_SESSION, agentContext: IAM_CONTEXT }), () => {
   test('an assignment shows who gave it and when', { tags: ['SIT-IAM-15', 'P1'] }, async ({ app, browser, screen, agent }) => {
     const holder = poolUser('shared'); // read only
     await openPage({ app, browser, screen }, '/');

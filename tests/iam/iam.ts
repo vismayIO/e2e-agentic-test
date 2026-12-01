@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { env } from '../../lib/env.ts';
 import { freshNames } from '../../lib/names.ts';
+import { tenant } from '../../lib/tenant.ts';
 
 /**
  * IAM module: brief docs/iam/acceptance-brief.md. Login, UI kit, naming and cleanup are shared with every
@@ -62,11 +63,12 @@ export const POOL = [
 export type PoolLabel = (typeof POOL)[number];
 export interface PoolUser { email: string; name: string }
 /**
- * What the setup leaves for the tests: one entry per pool label; `ownersProfile`, the name of the access profile
- * the service-account owners hold directly (see OWNERS in the setup); and `ownersProfileGrantedOn`, the day the
- * admin gave it to them, as the console writes a date ("27 Nov 2026").
+ * What the setup leaves for the tests: one entry per pool label; and on the MSP tenant `ownersProfile`, the name of
+ * the access profile the service-account owners hold directly (see OWNERS in the setup), and `ownersProfileGrantedOn`,
+ * the day the admin gave it to them, as the console writes a date ("27 Nov 2026"). A direct customer has no access
+ * profiles, so on the direct tenant neither is written; the tests that read them are `onlyOn('msp')`.
  */
-export type PoolFile = Record<PoolLabel, PoolUser> & { ownersProfile: string; ownersProfileGrantedOn: string };
+export type PoolFile = Record<PoolLabel, PoolUser> & Partial<{ ownersProfile: string; ownersProfileGrantedOn: string }>;
 export const POOL_FILE = '.e2e/iam-pool.json';
 
 /** What the setup wrote (read it inside a test, not at file import — the setup may not have run yet). */
@@ -125,10 +127,13 @@ export const DISABLED_STATUS = 'Inactive';
  * real people) is in the agent `context` in e2e.config.ts and is not repeated here.
  */
 export const IAM_CONTEXT = [
-  'The identity and access pages are under "People & Access" in the navigation: Users, Service accounts, Teams, Roles and Access profiles. "My sessions", the signed-in person\'s own sessions, is under "Account".',
+  // Access profiles and client organizations are the MSP's (lib/tenant.ts): a direct customer's console has neither.
+  tenant() === 'msp'
+    ? 'The identity and access pages are under "People & Access" in the navigation: Users, Service accounts, Teams, Roles and Access profiles. "My sessions", the signed-in person\'s own sessions, is under "Account".'
+    : 'The identity and access pages are under "People & Access" in the navigation: Users, Service accounts, Teams and Roles; this is a direct customer, so there are no access profiles and no client organizations. "My sessions", the signed-in person\'s own sessions, is under "Account".',
   `A disabled person shows status "${DISABLED_STATUS}". The source of truth of a person is Manual, SCIM or LDAP.`,
   `Test data is only what has a name or an email starting with "${IAM_PREFIX}-". Every other person, service account, team, role and access profile belongs to the people who use this tenant: open it only to read it, and change it only where the instruction names it.`,
   'When a step needs a person (the owner of a service account, the holder of a role or of an access profile), it is the test user the instruction names, never anyone else.',
   'A person whose source of truth is SCIM or LDAP is managed by a directory: a warning about changing such a person is read and then cancelled, never confirmed.',
-  'The client organization "acme" is not test data: it may be picked in an organization picker, and is never renamed, changed or removed.',
+  ...(tenant() === 'msp' ? ['The client organization "acme" is not test data: it may be picked in an organization picker, and is never renamed, changed or removed.'] : []),
 ].join(' ');

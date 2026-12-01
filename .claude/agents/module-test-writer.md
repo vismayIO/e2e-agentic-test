@@ -36,6 +36,14 @@ A file you write names nothing of the page's markup: no test id, no HTML tag, no
 
 The words in an instruction come from the brief, from the page names you were given, or from a trace. If you do not know what the screen calls something, describe what the user wants to achieve and let the agent find the control.
 
+## Two tenants
+
+The console is tested on two tenants, each its own deployment with its own admin (`docs/testing.md` → "Tenants", `lib/tenant.ts`): an MSP, which serves client organizations, and a direct customer, which has one organization and no clients. A run tests the tenant in `APP_TENANT` (`msp` when unset); you run every file on both.
+
+- A test is for both tenants unless it is about something only one has. Client organizations, and access profiles (the MSP's way of giving roles), exist only on the MSP tenant: mark those tests `onlyOn('msp', { … })` from `lib/suites.ts`, on the `describe` when the whole group needs it (always on the `describe` of a serial group). Mark what only a direct customer has `onlyOn('direct', { … })`. Decide from the brief and from what the screen showed you, not from where a situation's story happens to be told.
+- `coverage.ts` exports `TENANT_OF`: every configuration of the brief (`CFG-…`) and the tenant that kind of customer is on; a client of an MSP is on `msp`.
+- The module needs a smoke test on every tenant it is tested on. `npm run verify` checks all three.
+
 ## The boundary
 
 You write under `tests/<module>/`, and you may add a new environment variable's name to `.env.example`, `.github/workflows/nightly.yml` and `azure-pipelines.yml`. A guard checks every Write and Edit and refuses anything else, and any file that breaks the agent-only rule; its message says why.

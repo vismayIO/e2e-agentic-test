@@ -29,12 +29,12 @@ npm run nightly             # the whole pipeline → nightly-report/index.html
 
 | Variable | What |
 |---|---|
-| `APP_URL` | URL of the deployed console |
-| `APP_ADMIN_EMAIL` | The console admin's Mailosaur address — the sign-in code arrives in this inbox |
+| `APP_URL_MSP`, `APP_URL_DIRECT` | The console of each tenant: an MSP and a direct customer ([Tenants](docs/testing.md#tenants)) |
+| `APP_ADMIN_EMAIL_MSP`, `APP_ADMIN_EMAIL_DIRECT` | Each tenant's admin, a Mailosaur address — the sign-in code arrives in this inbox |
 | `MAILOSAUR_API_KEY`, `MAILOSAUR_SERVER_ID` | To read the code from that inbox |
 | One model key | `AZURE_API_KEY` + `AZURE_RESOURCE_NAME` (+ `AZURE_OPENAI_DEPLOYMENT`), or `ANTHROPIC_API_KEY`, or `OPENAI_API_KEY`, or `AI_GATEWAY_API_KEY` |
 
-All of these are required. Without the login (`APP_ADMIN_EMAIL` / Mailosaur) the admin setup fails and the run is red — nothing is skipped silently. `APP_NAME` (default "Motadata console") is the name used in the report; `APP_ADMIN_NAME` (default "Test User") is the admin's name as the app shows it.
+All of these are required. `APP_TENANT` picks the tenant a run tests (`msp` when unset): `APP_TENANT=direct npm run smoke`. Without the login (the tenant's admin email / Mailosaur) the admin setup fails and the run is red — nothing is skipped silently. `APP_NAME` (default "Motadata console") is the name used in the report; `APP_ADMIN_NAME` (default "Test User") is the admin's name as the app shows it.
 
 ## Commands
 
@@ -65,7 +65,7 @@ In the ad-hoc command, `--agent explorer` selects the exploration persona (witho
 ## Repo layout
 
 ```
-e2e.config.ts          target (APP_URL), model, agents (default + explorer / skeptic / fuzzer), limits, reporters
+e2e.config.ts          target (the tenant's URL), model, agents (default + explorer / skeptic / fuzzer), limits, reporters
 nightly.config.ts      what runs at night and how much: stages, exploration budget, verdict threshold
 lib/
   suites.ts            the single definition of suites and tags: tags → e2e flags; `knownBug`
@@ -185,7 +185,7 @@ It does **not** write or change the brief, change shared code (`lib/`, `scripts/
 2. **The data rules** — what tests may create and remove, and what must never be touched: "may create and delete queues and tickets named `tickets-e2e-…`; never change a queue or ticket that is not named so; never send email to a real customer".
 3. **What cannot be created on demand** — "a ticket older than 30 days; a queue synced from the mail server. Existing ones the tests may read: queue `Legacy`".
 
-The admin in `APP_ADMIN_EMAIL` must be able to open the module's pages.
+Each tenant's admin (`APP_ADMIN_EMAIL_MSP`, `APP_ADMIN_EMAIL_DIRECT`) must be able to open the module's pages.
 
 **Cleanup code, written by a person:** `tests/app/cleanup-<module>.ts`, which removes the module's old test data (`tests/app/cleanup-iam.ts` is the example). It holds the test ids of the module's lists and delete dialogs, so it is the one thing the command cannot write. Without it the command still works, and says so: the setup then removes nothing, and old test data stays on the console until the file is written.
 
@@ -270,7 +270,7 @@ The write guard sees files written with Claude Code's Write and Edit tools. A fi
 | "The guard is not running" at step 0 | The folder is not trusted in Claude Code, or `node` is not on the PATH Claude Code runs hooks with. Trust the folder, check `node -v`, start again. Do not go on without the guard. |
 | `node lib/brief.ts <module>` lists nothing | The brief's headings or table rows do not have the documented shape (`### SIT-TICKETS-01 — …`, `\| BEH-TICKETS-01 \| … \|`). That goes back to its author. |
 | `npm run verify -- <module>` says the module is not found | The module exists for `verify` once `tests/<module>/` holds its first `*.e2e.ts` — after step 1. |
-| Sign-in fails in the first run | `.env`: `APP_URL`, `APP_ADMIN_EMAIL`, the Mailosaur settings, the model key. `npm run smoke` shows the same failure without the command. |
+| Sign-in fails in the first run | `.env`: the tenant's `APP_URL_*` and `APP_ADMIN_EMAIL_*`, the Mailosaur settings, the model key. `npm run smoke` shows the same failure without the command. |
 | A write is refused with "outside the boundary" | The guard is working. The agent reports what it needed; decide whether the shared code should change. |
 | `verify` reports `CLAUSES quotes "…", which the brief does not say in these words` | The quote was retyped, or the brief changed. Clauses are copied from `node lib/brief.ts <module>`. |
 | The same step fails again and again | Stop the run. The trace of the failing test is `.e2e/results/<test>/trace.md`. A step that cannot pass is reported as failing — that is an answer, not something to work around. |
@@ -281,7 +281,7 @@ Every action and every check in an agent-only module is a model call the first t
 
 ## Nightly report
 
-`npm run nightly` → `nightly-report/index.html` (+ `summary.md`, `summary.json`, and `raw/` with every stage's e2e output and screenshots). The trend over the last 30 nights comes from `.nightly-history/history.json`. The verdict rules (RED / YELLOW / GREEN): [docs/testing.md → "Nightly pipeline"](docs/testing.md#nightly-pipeline-npm-run-nightly). On RED, `npm run nightly` exits 1 (not with `NIGHTLY_FAIL_ON=never`); the threshold is in `nightly.config.ts → verdict`.
+`npm run nightly` → every tenant, one after the other (`msp`, then `direct`). `nightly-report/index.html` is the overview: one verdict per tenant, the night's verdict the worst of them. Each tenant's full report is `nightly-report/<tenant>/index.html` (+ `summary.md`, `summary.json`, and `raw/` with every stage's e2e output and screenshots), with its own trend over the last 30 nights from `.nightly-history/<tenant>.json`, and its own Slack/Teams message. The verdict rules (RED / YELLOW / GREEN): [docs/testing.md → "Nightly pipeline"](docs/testing.md#nightly-pipeline-npm-run-nightly). On RED, `npm run nightly` exits 1 (not with `NIGHTLY_FAIL_ON=never`); the threshold is in `nightly.config.ts → verdict`.
 
 ## CI
 

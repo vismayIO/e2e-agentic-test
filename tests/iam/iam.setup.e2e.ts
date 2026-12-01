@@ -7,14 +7,17 @@ import { adminSignIn, completeWelcome, rememberAdmin, signIn } from '../app/auth
 import { sweepIam } from '../app/cleanup-iam.ts';
 import { openPage, shortDate } from '../app/ui.ts';
 import { IAM_CONTEXT, IAM_PREFIX, IAM_SESSION, INVITE_BY_EMAIL, POOL, POOL_FILE, iamNames, type PoolFile, type PoolLabel, type PoolUser } from './iam.ts';
+import { tenant } from '../../lib/tenant.ts';
 
 /**
  * IAM setup, once per run:
  *   1. admin login (the kit): the saved login if it works, otherwise one OTP
  *   2. remove the `iam-e2e-` data of finished runs: `sweepIam` (the kit, tests/app/cleanup-iam.ts), in code
  *   3. the pool of disposable users: one invite → each one's first sign-in (Mailosaur OTP, the kit) → name
- *   4. an access profile of its own for the OWNERS ('sa-owner', 'shared', 'sa-leaver'): the service-account owner picker listed only
- *      members with a direct access profile (not even the admin, 23 Nov 2026)
+ *   4. on the MSP tenant only: an access profile of its own for the OWNERS ('sa-owner', 'shared', 'sa-leaver'): the
+ *      service-account owner picker listed only members with a direct access profile (not even the admin, 23 Nov
+ *      2026). Access profiles are the MSP's way of giving roles (brief, "Words used here"): a direct customer has none,
+ *      and what its owner picker asks of a person has not been seen yet.
  *   5. session save — every IAM test reuses it
  *
  * Names are made in this file's scope: a retry imports the file again, so a retry makes a new pool. The
@@ -71,35 +74,37 @@ test.setup('sign in as the admin and prepare IAM test users', {
   }
   await adminSignIn(fx);
 
-  // "Approver": a role the Roles list showed on 26 Nov 2026, and the one the earlier setup gave this profile.
-  // The order of the form is spelled out: on 27 Nov 2026 the open list of roles covered the form, taps were
-  // refused, and "Create access profile" was pressed while it was still disabled.
-  await agent.act(
-    'open "Access profiles" from the left navigation and create an access profile named {profile} that carries the role "Approver" for the MSP owner organization. In the form, choose "Approver" in the list of roles and close that list before you choose the organization; choose "MSP owner organization" and close that list too, then create the profile once. Stop when the profile has been created',
-    { params: { profile: unique(ownersProfile) } },
-  );
-  // Both holders in one step: given one person per step, "give it to nobody else" was read as "nobody else may
-  // hold it", and the second step took the first holder for a mistake and stopped (27 Nov 2026).
-  const [first, second, third] = OWNERS.map((label) => pool[label]);
-  await agent.act(
-    'give the access profile {profile} directly to exactly these three people, with no end date: {first} (email {firstEmail}), {second} (email {secondEmail}) and {third} (email {thirdEmail}). Give it to nobody else, and stop when all three of them are listed among the people who hold the profile',
-    {
-      params: {
-        profile: unique(ownersProfile),
-        first: unique(first.name), firstEmail: unique(first.email),
-        second: unique(second.name), secondEmail: unique(second.email),
-        third: unique(third.name), thirdEmail: unique(third.email),
-      },
-    },
-  );
-  const ownersProfileGrantedOn = shortDate(new Date()); // the day of the grant, for "who gave it and when" (audit.e2e.ts)
-  expect(await namesShown(agent, 'the name of every person who holds this access profile directly'), 'all three owners hold the profile').toEqual(expect.arrayContaining(OWNERS.map((label) => pool[label].name)));
-
-  // Written once everything in it exists: the pool and the owners' profile (read by poolUser / ownersProfileName /
-  // ownersProfileGrantedOn)
-  const made: PoolFile = { ...pool, ownersProfile, ownersProfileGrantedOn };
+  const made: PoolFile = { ...pool, ...(tenant() === 'msp' ? await ownersProfileOnMsp() : {}) };
   mkdirSync(dirname(POOL_FILE), { recursive: true });
   writeFileSync(POOL_FILE, JSON.stringify(made, null, 2));
   await rememberAdmin(fx);
   await session.save(IAM_SESSION);
+
+  /** Step 4: the owners' access profile, and the day it was given (read by ownersProfileName / ownersProfileGrantedOn). */
+  async function ownersProfileOnMsp(): Promise<Pick<PoolFile, 'ownersProfile' | 'ownersProfileGrantedOn'>> {
+    // "Approver": a role the Roles list showed on 26 Nov 2026, and the one the earlier setup gave this profile.
+    // The order of the form is spelled out: on 27 Nov 2026 the open list of roles covered the form, taps were
+    // refused, and "Create access profile" was pressed while it was still disabled.
+    await agent.act(
+      'open "Access profiles" from the left navigation and create an access profile named {profile} that carries the role "Approver" for the MSP owner organization. In the form, choose "Approver" in the list of roles and close that list before you choose the organization; choose "MSP owner organization" and close that list too, then create the profile once. Stop when the profile has been created',
+      { params: { profile: unique(ownersProfile) } },
+    );
+    // Both holders in one step: given one person per step, "give it to nobody else" was read as "nobody else may
+    // hold it", and the second step took the first holder for a mistake and stopped (27 Nov 2026).
+    const [first, second, third] = OWNERS.map((label) => pool[label]);
+    await agent.act(
+      'give the access profile {profile} directly to exactly these three people, with no end date: {first} (email {firstEmail}), {second} (email {secondEmail}) and {third} (email {thirdEmail}). Give it to nobody else, and stop when all three of them are listed among the people who hold the profile',
+      {
+        params: {
+          profile: unique(ownersProfile),
+          first: unique(first.name), firstEmail: unique(first.email),
+          second: unique(second.name), secondEmail: unique(second.email),
+          third: unique(third.name), thirdEmail: unique(third.email),
+        },
+      },
+    );
+    const ownersProfileGrantedOn = shortDate(new Date()); // the day of the grant, for "who gave it and when" (audit.e2e.ts)
+    expect(await namesShown(agent, 'the name of every person who holds this access profile directly'), 'all three owners hold the profile').toEqual(expect.arrayContaining(OWNERS.map((label) => pool[label].name)));
+    return { ownersProfile, ownersProfileGrantedOn };
+  }
 });
