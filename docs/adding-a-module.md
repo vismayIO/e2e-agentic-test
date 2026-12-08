@@ -44,7 +44,8 @@ tests/<module>/
   smoke.e2e.ts           required: each page opens and shows real data; changes nothing
   *.e2e.ts               the tests; the main jobs are also tagged `sanity`
   charters.ts            exploratory charters + the create forms for monkey
-  coverage.ts            `GAPS` (IDs that cannot be automated) and `CLAUSES` (every clause → its test or a reason)
+  coverage.ts            `GAPS` (IDs that cannot be automated), `CLAUSES` (every clause → its test or a reason),
+                         `TENANT_OF` (each configuration of the brief → msp or direct)
 ```
 
 A new module is **agent-only**: its files name no test id, no HTML tag, no selector and no locator. The agent acts and reads; code compares what was read. The rule, the test pattern and the helpers are in [testing.md → "Agent-only modules"](testing.md#agent-only-modules). `tests/iam/` shows the file layout, the tags, `charters.ts` and `GAPS`; its page objects (`pages/`, `fixtures.ts`) are the older style and are not copied. Login, naming and cleanup are shared and live in `tests/app/` and `lib/`.
@@ -52,7 +53,8 @@ A new module is **agent-only**: its files name no test id, no HTML tag, no selec
 - The author's **data rules** become the module's data prefix (`<module>-e2e`), its setup and cleanup, and the "never touch" sentences in its agent context.
 - **Cleanup is the one piece written by hand, outside the module:** `tests/app/cleanup-<module>.ts` exports `sweep<Module>(fx, prefix)`, which removes the module's old test data from each of its lists with `sweep()` (`tests/app/cleanup.ts`). It is code with the console's test ids for those lists and their delete dialogs — `tests/app/cleanup-iam.ts` is the example — and the module's setup calls it. The agent does not delete old data: it is slow and costly per record, and it has deleted the wrong one. Until that file exists the setup has no cleanup and old test data stays on the console.
 - **Records that cannot be created on demand** become environment variables naming an existing record. A test that needs one is skipped when the variable is not set. New variables go into `.env.example` and the two CI files (`.github/workflows/nightly.yml`, `azure-pipelines.yml`) — the only change outside the module's folders.
-- The admin in `APP_ADMIN_EMAIL` must be able to open the module.
+- Each tenant's admin (`APP_ADMIN_EMAIL_MSP`, `APP_ADMIN_EMAIL_DIRECT`) must be able to open the module.
+- **Two tenants** ([testing.md → "Tenants"](testing.md#tenants)): the module is tested on the MSP tenant and on the direct customer's. Whatever only one of them has goes in a file named for it (`<name>.msp.e2e.ts`, `<name>.direct.e2e.ts`), and the module needs a smoke test on each tenant it is tested on.
 
 ## 4. Order of work
 

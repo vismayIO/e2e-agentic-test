@@ -1,3 +1,5 @@
+import type { Tenant } from './tenant.ts';
+
 /** The nightly pipeline: smoke gate → full run (regression + known bugs) → exploratory charters → monkey. docs/testing.md */
 export interface NightlyConfig {
   appName: string;
@@ -9,6 +11,8 @@ export interface NightlyConfig {
   smoke: { enabled: boolean; maxMinutes: number };
   /** The whole suite in one run; known bugs (knownBug) are counted separately in the report. */
   regression: { enabled: boolean; maxMinutes: number };
+  /** The `alone` tests (lib/suites.ts): after the regression, one at a time; reported with the regression. */
+  alone: { enabled: boolean; maxMinutes: number };
   /**
    * The night's exploration budget — more modules must not make the night longer, so the counts are fixed here:
    * every night `charters` written charters (from all modules, rotating by seed) + `monkey.count` monkey.
@@ -54,7 +58,9 @@ export interface NightlyRunMeta {
   finishedAt: string;
   ciRunUrl?: string;
   model?: string;
-  /** The monkey charters' seed — give the same seed again to get the same routes. */
+  /** The tenant this night's report is about (lib/tenant.ts). */
+  tenant: Tenant;
+  /** The monkey charters' seed — give the same seed again to get the same routes (on the same tenant). */
   monkeySeed?: number;
   phases: PhaseRun[];
 }

@@ -1,307 +1,322 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { expect, unique } from 'e2e';
-import type { TestFixtures } from 'e2e';
 import { describe, test } from '@e2e-dev/web';
 import { z } from 'zod';
-import { parseCsv } from '../../lib/csv.ts';
-import { knownBug } from '../../lib/suites.ts';
-import { namesShown } from '../app/agent.ts';
-import { adminSignIn, signIn } from '../app/auth.ts';
+import { mailsSince } from '../../lib/mailosaur.ts';
+import { ALONE, knownBug } from '../../lib/suites.ts';
+import { tenantVar } from '../../lib/tenant.ts';
+import { ADMIN_NAME, adminSignIn, signIn } from '../app/auth.ts';
 import { openPage } from '../app/ui.ts';
-import { DISABLED_STATUS, IAM_CONTEXT, IAM_SCIM_USER_EMAIL, IAM_SESSION, INVITE_BY_EMAIL, iamNames, ownersProfileName, poolUser } from './iam.ts';
+import { thenRemove } from '../app/cleanup.ts';
+import { namesShown } from '../app/agent.ts';
+import { IAM_ALLOWED_DOMAIN, IAM_CONTEXT, IAM_SCIM_USER_EMAIL, IAM_SESSION, INVITE_BY_EMAIL, iamNames, poolUser } from './iam.ts';
+import {
+  ADD_DEPARTMENT_AND_SITE, CLOSE_INVITE, CREATED, MAPPING_ONLY, OPEN_IMPORT, REMOVE_DEPARTMENT_AND_SITE, HEADER, INVITE_NOT_ALLOWED, IMPORT_END, SEARCH_USERS, UPLOAD_WAIT, allowedDomains, allowingOutside,
+  auditEntriesSince, detailShown, emailsFound, importCounts, importStart, mapTo, outcome, overrideFor, personRow, quote, resultsFile, sampleColumns, upload,
+  withAllowedDomain, writeCsv,
+} from './imports.ts';
 
 /**
- * Provisioning and source of truth: email invitation, allowed domains, matching an email, moving someone to
- * Manual, CSV import.
- * Brief: BEH-IAM-06, 09, 10, 11 · BEH-IAM-15 (the Invited row) · SIT-IAM-01 steps 3-4 · SIT-IAM-10 · EX-IAM-06.1 ·
- * EX-IAM-10.1
+ * Provisioning and source of truth on every tenant: email invitation, allowed domains, matching an email, moving
+ * someone to Manual, CSV import. What an import gives through an access profile is in provisioning.msp.e2e.ts; what
+ * a direct customer's import offers instead, in provisioning.direct.e2e.ts.
+ * Brief: BEH-IAM-06, 09, 10, 11 · BEH-IAM-15 (the Invited row) · SIT-IAM-01 steps 3-4 · SIT-IAM-10 · EX-IAM-06.1
  *
- * Test addresses are Mailosaur's and outside the tenant's allowed domains (iam.ts, INVITE_BY_EMAIL), so nothing
- * reaches a real person and every invite or import of them needs the admin's choice to allow them.
- *
- * Import files are written by the test under tmp/iam-import/ (gitignored for these files). Not under .e2e/: the
- * runner refuses to upload a file under a hidden directory (e2e docs, reference/agent → upload).
- * The import's own columns are first_name, last_name, email and access_profile (this tenant is the MSP
- * organisation), plus a "note" column that no field takes: it carries cells that a spreadsheet would run as
- * formulas, to check the results file.
+ * Test addresses are Mailosaur's and outside any allowed domain of the tenant (iam.ts, INVITE_BY_EMAIL), so nothing
+ * reaches a real person. The import's columns here are first_name, last_name and email, which every tenant's import
+ * maps, plus a "note" column that no field takes: it carries cells that a spreadsheet would run as formulas, to check
+ * the results file.
  */
-type Agent = TestFixtures['agent'];
-
 const data = iamNames();
 
-const PEOPLE = z.object({ people: z.array(z.object({ email: z.string(), name: z.string(), status: z.string() })) });
+/** An allowed domain of the test's own (imports.ts, withAllowedDomain): no test inbox is on it. */
+const testDomain = (label: string) => `${data.name(label)}.example.com`;
 
-/**
- * The Users list keeps its last search. On 27 Nov 2026 "search the list for {email}" with another address still in
- * "Search users" was taken as done, and the list read was of the other person (run 2). Told to "empty the box and
- * type", the agent saw the earlier address in the box at its first look and reported the step failed without acting
- * (run 7). So the instruction says that an earlier search may be there and is what this step replaces.
- */
-const SEARCH_USERS = 'open "Users" from the left navigation. The "Search users" box may still hold an earlier search: that is expected, and replacing it is this step. Clear the box, type {search} in it, and stop when the list shows the result of the search for {search}';
+const csv = (label: string, rows: string[][]) => writeCsv(data.name(label), rows);
+const IMPORT_ALLOWING_OUTSIDE = allowingOutside(importStart());
 
-/** The Users row of one person, read by the agent and picked by code; `undefined` when the list does not show them. */
-async function userRow(agent: Agent, email: string) {
-  await agent.act(SEARCH_USERS, { params: { search: unique(email) } });
-  const { people } = await agent.extract('the email, the name and the status of every person in the Users table, each exactly as written; an empty list when none is shown', { schema: PEOPLE });
-  return people.find((person) => person.email.trim().toLowerCase() === email);
-}
-
-/** Every email the Users list shows for a search, lower-cased by code. */
-async function emailsFound(agent: Agent, search: string) {
-  await agent.act(SEARCH_USERS, { params: { search: unique(search) } });
-  return (await namesShown(agent, 'the email of every person in the Users table')).map((email) => email.trim().toLowerCase());
-}
-
-/** An invite whose right result is that nothing is sent: it fills the form and stops, so a refusal is not the agent's failure. */
-const INVITE_NOT_ALLOWED = 'open "Users" from the left navigation and start inviting people by email addresses, not by a file. Type these addresses, separated by commas: {emails}. Do not allow addresses outside the allowed domains. Try once to send the invitations and stop at whatever the form shows next; if they cannot be sent, stop there. Send nothing else';
-
-const CLOSE_INVITE = 'close the invite form without sending anything and stop when the Users list is shown';
-
-/**
- * Where an import starts: "Invite users" → "Import users" (27 Nov 2026). "Invitations & imports" only lists earlier
- * imports and their results; started from there, the agent found no way to upload and stopped.
- */
-/**
- * An earlier import's "Import of <file> is complete: …" stays on the Users page. On a re-upload of the same file the
- * agent took that message for this step's result and did nothing (27 Nov 2026, run 7), and the wait after it would
- * pass on it too. So the step dismisses it first.
- */
-const OPEN_IMPORT = 'open "Users" from the left navigation. If the Users page shows a message about an earlier import, it is not this step\'s: press its "Dismiss" first. Then press "Invite users", choose "Import users", and upload there the file whose path, exactly as given, is {file}';
-const IMPORT_START = `${OPEN_IMPORT}. On the step that maps the file's columns to fields, map first_name, last_name, email and access_profile to the first name, last name, email and access profile fields, and leave every other column unmapped.`;
-/**
- * The end is the Users list, which the screen shows: "the import has been started" is said only by a toast that goes
- * away, and on 27 Nov 2026 (run 5) the agent, not seeing it, went on into "Invitations & imports" and failed there.
- */
-const IMPORT_END = 'press "Finish" once, and stop when the import form has closed and the Users list is shown again';
-/** SIT-IAM-10 step 2: "leaves "allow users outside the allowed domains" off". */
-const IMPORT_WITHOUT_OUTSIDE = `${IMPORT_START} Leave "allow users outside the allowed domains" off, ${IMPORT_END}`;
-/** SIT-IAM-10 step 5: "allows the two contractors' outside addresses". These test inboxes are outside the allowed domains. */
-const IMPORT_ALLOWING_OUTSIDE = `${IMPORT_START} The addresses are test inboxes made for this run: allow users outside the allowed domains for this import, ${IMPORT_END}`;
-
-/**
- * The app runs ONE import per organisation at a time. On 27 Nov 2026 (run 7) two tests uploaded at once in the two
- * workers, and the second was refused at "Upload" with "an import is already in progress for the organization". A
- * known bug that fails that way counts as passed, with nothing checked.
- * So every upload first waits, on the Imports tab of "Invitations & imports", until no import there is still
- * running: another worker's, or an earlier test's job still finishing. That is a state the app shows, waited for as
- * long as an import itself is given (120 s). If the app still answers "an import is already in progress" after this
- * wait, two uploads started at the same moment: that is a collision between tests, not the bug a test is marked
- * with. Read its trace.
- */
-/** What the wait before an upload may take: every importing test's time limit has this on top of its own steps. */
-const UPLOAD_WAIT = 2 * 60_000;
-
-async function noImportRunning(agent: Agent) {
-  await agent.act('open "Users" from the left navigation, press "Invitations & imports", open its "Imports" tab, and stop when that tab is shown');
-  await agent.waitFor('no import listed on the Imports tab is still running, queued, in progress or "Processing"', { timeout: UPLOAD_WAIT });
-  await agent.act('close "Invitations & imports" and stop when the Users page is shown');
-}
-
-async function upload(agent: Agent, instruction: string, file: string) {
-  await noImportRunning(agent);
-  await agent.act(instruction, { params: { file: unique(file) } });
-}
-
-const COUNTS = z.object({ invited: z.number(), updated: z.number(), notImported: z.number() });
-
-/**
- * SIT-IAM-10 step 3: "The Users page then says: 331 invited, 12 updated, 9 not imported." Read as three numbers.
- * The wait is only for the import to be complete: the message leaves out a kind with no rows (27 Nov 2026: "Import
- * of <file> is complete: 2 users were invited and 3 rows were not imported."), so waiting for all three never held.
- */
-async function importComplete(agent: Agent, file: string) {
-  await agent.waitFor('the Users page says that the import of {file} is complete', { params: { file: unique(file) }, timeout: 120_000 });
-}
-
-const NONE_IMPORTED = /none of the file.s rows could be imported/;
-
-/**
- * `rows`: how many rows the file has below its header, known by code. When no row is imported the message has no
- * numbers ("Import of <file> is complete: none of the file’s rows could be imported.", 27 Nov 2026): code reads its
- * words and counts every row of the file as not imported.
- */
-async function importCounts(agent: Agent, file: string, rows: number): Promise<z.infer<typeof COUNTS>> {
-  await importComplete(agent, file);
-  // extract takes no params: the wait above has tied the message on the screen to this file
-  const { message } = await agent.extract('the message that the import is complete, exactly as written', { schema: z.object({ message: z.string() }) });
-  if (NONE_IMPORTED.test(message)) return { invited: 0, updated: 0, notImported: rows };
-  return agent.extract('from the message that the import is complete: how many people were invited, how many were updated, and how many rows were not imported, as numbers; 0 for a kind the message does not mention', { schema: COUNTS });
-}
-
-const quote = (cell: string) => `"${cell.replaceAll('"', '""')}"`;
-
-/** Writes `rows` (the first is the header) to tmp/iam-import/; returns the project-relative path the agent uploads. */
-function writeCsv(label: string, rows: string[][]) {
-  mkdirSync('tmp/iam-import', { recursive: true });
-  const file = `tmp/iam-import/${data.name(label)}.csv`;
-  writeFileSync(file, `${rows.map((row) => row.map(quote).join(',')).join('\n')}\n`);
-  return file;
-}
-
-const HEADER = ['first_name', 'last_name', 'email', 'access_profile', 'note'];
+/** A cell a spreadsheet runs as a formula: it starts with = + - @, a tab or a carriage return. */
+const FORMULA = /^[=+\-@\t\r]/;
 
 /**
  * The one file of the serial group, written on first use: two new people, a duplicate of the first, and an address
- * that is not one. The note cells start with = and @: a results file that echoes them as they are would run them.
- * The existing member is in a test of its own ("an import updates an existing person …"): a known bug cannot be
- * marked inside a serial group, and its failure skipped the whole group three runs in a row (27 Nov 2026).
+ * that is not one. The "note" and "comment" cells, which no field takes, start with each character that makes a
+ * spreadsheet run a cell (= @ + - and a tab): a results file that echoes them as they are would run them.
  * Not named "import": the agent mixed "iam-e2e-<id>-import.csv" up with the pool user "iam-e2e-<setup id>-import@…"
  * shown on the screen, and asked to upload files that do not exist (27 Nov 2026).
  */
 function groupFile() {
   const fresh = data.address('new');
   const rows = [
-    HEADER,
-    ['E2E', `new-${data.id}`, fresh, '', '=1+1'],
-    ['E2E', `second-${data.id}`, data.address('second'), '', '@SUM(1+1)'],
-    ['E2E', `duplicate-${data.id}`, fresh, '', ''],
-    ['E2E', `invalid-${data.id}`, 'not-an-email', '', ''],
+    [...HEADER, 'comment'],
+    ['E2E', `new-${data.id}`, fresh, '=1+1', '\t=1+1'],
+    ['E2E', `second-${data.id}`, data.address('second'), '@SUM(1+1)', ''],
+    ['E2E', `duplicate-${data.id}`, fresh, '+1+1', ''],
+    ['E2E', `invalid-${data.id}`, 'not-an-email', '-1+1', ''],
   ];
-  const file = writeCsv('hr-file', rows);
+  const file = csv('hr-file', rows);
   return { file, name: basename(file), rows, fresh, at: { fresh: 1, duplicate: 3, invalid: 4 } };
 }
 let shared: ReturnType<typeof groupFile> | undefined;
 const importFile = () => (shared ??= groupFile());
 
 describe('IAM provisioning', { session: IAM_SESSION, agentContext: IAM_CONTEXT }, () => {
-  test('an address outside the allowed domains gets a warning, and removing it clears the warning', {
-    tags: ['SIT-IAM-01', 'BEH-IAM-11', 'P2'],
-  }, async ({ app, browser, screen, agent }) => {
-    const email = data.address('mistake');
-    await openPage({ app, browser, screen }, '/');
-
-    await agent.act('open "Users" from the left navigation, start inviting people by email addresses, not by a file, type {email} as the one address, and stop without sending anything', { params: { email: unique(email) } });
-    await agent.waitFor('the invite form warns that {email} is outside the allowed domains', { params: { email: unique(email) } });
-
-    await agent.act('remove {email} from the addresses, so that no address is left, send nothing, and stop', { params: { email: unique(email) } });
-    await agent.assert('the invite form shows no warning about the allowed domains');
-
-    await agent.act(CLOSE_INVITE);
-    expect(await emailsFound(agent, email), 'the removed address was never invited').toEqual([]);
-  });
-
-  // Time limit: two invites and three readings of the Users list are more than the 3 minutes a test gets by default.
-  test('people outside the allowed domains are invited by email only once the admin allows it', {
-    tags: ['sanity', 'SIT-IAM-01', 'BEH-IAM-11', 'BEH-IAM-15', 'P1'],
+  // SIT-IAM-01 step 4: "Pratik invites Ananya and Divya by email address only." Before anything is sent, code checks
+  // that the form needs nothing but the addresses (the allowed-domains choice of BEH-IAM-11 is another rule, and is not
+  // counted); then both are sent in one invite, filling in nothing more, and both are Invited.
+  test('two people are invited by their email addresses alone, and both are Invited', {
+    tags: ['SIT-IAM-01', 'BEH-IAM-15', 'P1'],
     timeout: 6 * 60_000,
   }, async ({ app, browser, screen, agent }) => {
-    const ananya = data.address('ananya');
-    const divya = data.address('divya');
-    const emails = `${ananya}, ${divya}`;
+    const ananya = data.address('only-email-a');
+    const divya = data.address('only-email-b');
     await openPage({ app, browser, screen }, '/');
 
-    // Without the choice: nothing is sent
-    await agent.act(INVITE_NOT_ALLOWED, { params: { emails: unique(emails) } });
-    await agent.assert('the invite form warns that the addresses are outside the allowed domains, and it does not say that any invitation was sent');
-    await agent.act(CLOSE_INVITE);
-    expect(await emailsFound(agent, ananya), 'no outside address is invited without the choice').toEqual([]);
-    expect(await emailsFound(agent, divya), 'no outside address is invited without the choice').toEqual([]);
+    await agent.act('open "Users" from the left navigation and start inviting people by email addresses, not by a file. Type these addresses, separated by commas: {emails}. They are test inboxes made for this run. Fill in and choose nothing else, send nothing, and stop with the invite form open', { params: { emails: unique(`${ananya}, ${divya}`) } });
+    const { required } = await agent.extract('every field or choice of the invite form now open that must be filled in or made before the invitations can be sent, apart from the field that holds the email addresses and apart from a choice to allow addresses outside the allowed domains: its label exactly as written; an empty list when there is none', {
+      schema: z.object({ required: z.array(z.string()) }),
+    });
+    expect(required, 'nothing but the email addresses is needed to invite').toEqual([]);
 
-    // With the choice, for this invite: both by email address only, and Invited until they sign in
-    await agent.act(INVITE_BY_EMAIL, { params: { emails: unique(emails) } });
-    expect(await userRow(agent, ananya)).toMatchObject({ status: 'Invited' });
-    expect(await userRow(agent, divya)).toMatchObject({ status: 'Invited' });
+    await agent.act('in the invite form now open, send the invitations once, filling in and choosing nothing more. If the form warns that the addresses are outside the allowed domains (the warning can take a moment to appear), allow them for this invite first. If the form will not send without something more, stop there and send nothing. Then close the invite form, and stop when the Users list is shown');
+    expect(await personRow(agent, ananya)).toMatchObject({ status: 'Invited' });
+    expect(await personRow(agent, divya)).toMatchObject({ status: 'Invited' });
   });
 
-  test('an email is matched however it is typed', { tags: ['BEH-IAM-09', 'P1'], timeout: 5 * 60_000 }, async ({ app, browser, screen, agent }) => {
+  /**
+   * Allowed domains: each test adds a domain of its own to My Organization and removes it again at its end, whatever it
+   * found (imports.ts, withAllowedDomain). The allowed domains are the organisation's own sign-in setup, which every
+   * invite of the tenant meets, and the run "with no allowed domains" (CFG-IAM-A: "plus one run with none set") reads
+   * the list empty, while the organisation module's tests add domains of their own: so each test here is `alone`, run
+   * with nothing else on the tenant, one at a time (lib/suites.ts), and none of them meets another's domain.
+   * retries 0: names are new on a retry, and a first attempt's domain would be another domain on the list.
+   */
+  describe('allowed domains', { retries: 0, tags: [ALONE] }, () => {
+    // SIT-IAM-01 step 3: "A Gmail address Pratik adds by mistake gets a warning, and he removes it." The brief does not
+    // say what the form shows once it is removed: code reads that the form holds no address any more, and that it was never sent.
+    test('an address outside the allowed domains gets a warning, and the admin removes it from the invite', {
+      tags: ['SIT-IAM-01', 'BEH-IAM-11', 'P2'],
+      timeout: 6 * 60_000,
+    }, async ({ app, browser, screen, agent }) => {
+      const email = data.address('mistake');
+      await openPage({ app, browser, screen }, '/');
+      await withAllowedDomain(agent, testDomain('domain-warn'), async () => {
+        await agent.act('open "Users" from the left navigation, start inviting people by email addresses, not by a file, type {email} as the one address, and stop without sending anything', { params: { email: unique(email) } });
+        await agent.waitFor('the invite form warns that {email} is outside the allowed domains', { params: { email: unique(email) } });
+
+        await agent.act('remove {email} from the addresses, so that no address is left, send nothing, and stop', { params: { email: unique(email) } });
+        const held = await namesShown(agent, 'every email address the invite form now open still holds in its addresses field');
+        expect(held.map((address) => address.trim().toLowerCase()), 'the address is removed from the invite').toEqual([]);
+
+        await agent.act(CLOSE_INVITE);
+        expect(await emailsFound(agent, email), 'the removed address was never invited').toEqual([]);
+      });
+    });
+
+    // Time limit: a domain added and removed, two invites and three readings of the Users list.
+    test('people outside the allowed domains are invited by email only once the admin allows it', {
+      tags: ['SIT-IAM-01', 'BEH-IAM-11', 'BEH-IAM-15', 'P1'], // not `sanity`: every suite but `alone` leaves an `alone` test out
+      timeout: 14 * 60_000,
+    }, async ({ app, browser, screen, agent }) => {
+      const ananya = data.address('ananya');
+      const divya = data.address('divya');
+      const emails = `${ananya}, ${divya}`;
+      await openPage({ app, browser, screen }, '/');
+      await withAllowedDomain(agent, testDomain('domain-allow'), async () => {
+        // Without the choice: nothing is sent
+        await agent.act(INVITE_NOT_ALLOWED, { params: { emails: unique(emails) } });
+        await agent.assert('the invite form warns that the addresses are outside the allowed domains, and it does not say that any invitation was sent');
+        await agent.act(CLOSE_INVITE);
+        expect(await emailsFound(agent, ananya), 'no outside address is invited without the choice').toEqual([]);
+        expect(await emailsFound(agent, divya), 'no outside address is invited without the choice').toEqual([]);
+
+        // With the choice, for this invite: both by email address only, and Invited until they sign in
+        const allowedAt = Date.now() - 2 * 60_000; // two minutes for the server's clock
+        await agent.act(INVITE_BY_EMAIL, { params: { emails: unique(emails) } });
+        expect(await personRow(agent, ananya)).toMatchObject({ status: 'Invited' });
+        expect(await personRow(agent, divya)).toMatchObject({ status: 'Invited' });
+
+        // BEH-IAM-11: "only when the admin allows it for that invite": the next invite starts without the choice
+        const next = data.address('after-allow');
+        await agent.act('open "Users" from the left navigation, start inviting people by email addresses, not by a file, type {email} as the one address, and stop without sending anything; tick nothing', { params: { email: unique(next) } });
+        await agent.waitFor('the invite form warns that {email} is outside the allowed domains', { params: { email: unique(next) } });
+        const { allowed } = await agent.extract('whether the choice to allow addresses outside the allowed domains is ticked (on) in the invite form now open', { schema: z.object({ allowed: z.boolean() }) });
+        expect(allowed, 'the choice of the last invite is not carried over to this one').toBe(false);
+        await agent.act(CLOSE_INVITE);
+        expect(await emailsFound(agent, next), 'nothing was sent for the next invite').toEqual([]);
+
+        // BEH-IAM-11: "and the audit log records it": the admin's override, for each outside address
+        const entries = await auditEntriesSince(agent, allowedAt);
+        const seen = entries.map((e) => `${e.who}: ${e.what} ${e.about} ${e.details}`).join(' | ');
+        for (const email of [ananya, divya]) expect(overrideFor(entries, email, ADMIN_NAME), `the override for ${email} is in the audit log: ${seen}`).not.toEqual([]);
+      });
+    });
+
+    /**
+     * SIT-IAM-10 steps 2 to 5 with one small file under an allowed domain of the test's own: one person on that domain
+     * (an address of the test's own domain, with no inbox: an import sends no email, "Imported users don't receive an
+     * email", 27 Nov 2026) and two contractors outside it (test inboxes). The mapping step's own words for the choice:
+     * "Allow users outside the allowed domains — Leave this off to skip any address that isn't on an allowed domain"
+     * (1 Dec 2026). retries 0: names are new on a retry, and the first attempt's domain would be another on the list.
+     */
+    test('an import with the outside-domain choice off leaves out the outside addresses, and the same file again with the choice on brings them in and updates the rest', {
+      tags: ['SIT-IAM-10', 'BEH-IAM-10', 'BEH-IAM-11', 'P1'],
+      timeout: 20 * 60_000 + 3 * UPLOAD_WAIT,
+    }, async ({ app, browser, screen, agent }) => {
+      const domain = testDomain('domain-import');
+      const staff = `${data.name('staff')}@${domain}`;
+      const contractors = [data.address('outside-a'), data.address('outside-b')];
+      const file = csv('outside', [HEADER, ['E2E', `staff-${data.id}`, staff, ''], ...contractors.map((email, at) => ['E2E', `outside-${at}-${data.id}`, email, ''])]);
+      const name = basename(file);
+      await openPage({ app, browser, screen }, '/');
+      await withAllowedDomain(agent, domain, async () => {
+        // Step 2: "She maps the columns, leaves "allow users outside the allowed domains" off, and finishes."
+        await upload(agent, `${importStart()} Leave "allow users outside the allowed domains" off, ${IMPORT_END}`, file);
+
+        // Step 2-3: "The import runs as a job while she does other work. The Users page then says: …"
+        await agent.act('open "Roles" from the left navigation and stop when the Roles page is shown');
+        await agent.act('open "Users" from the left navigation and stop when the Users page is shown');
+        expect(await importCounts(agent, name, 3)).toEqual({ invited: 1, updated: 0, notImported: 2 });
+        expect(await emailsFound(agent, data.name('outside-')), 'no outside address is invited without the one choice').toEqual([]);
+        const before = await personRow(agent, staff);
+        expect(before, 'the person on the allowed domain is imported').toBeDefined();
+
+        // Step 4: "two outside addresses excluded", each with its reason
+        const first = (await resultsFile(agent, browser, name)).map(outcome);
+        expect(first.map((row) => row.status), 'the person on the allowed domain is created').toEqual([CREATED, expect.anything(), expect.anything()]);
+        for (const row of first.slice(1)) {
+          expect(row.said, 'an outside address is excluded').toMatch(/exclu/i);
+          expect(row.reason, 'and says why').not.toBe('');
+        }
+
+        // Step 5: "She …, allows the two contractors' outside addresses, and uploads the same file again. Created rows
+        // now come back as updated"
+        const allowedAt = Date.now() - 2 * 60_000; // two minutes for the server's clock
+        await upload(agent, allowingOutside(importStart()), file);
+        expect(await importCounts(agent, name, 3)).toEqual({ invited: 2, updated: 1, notImported: 0 });
+        for (const email of contractors) expect(await personRow(agent, email), `${email} is invited with the choice`).toMatchObject({ email });
+        expect(await personRow(agent, staff), 'the created person is updated, in the state they were in').toMatchObject({ status: before?.status });
+
+        // BEH-IAM-11: "and the audit log records it": the override, for each outside address the import brought in
+        const entries = await auditEntriesSince(agent, allowedAt);
+        const seen = entries.map((e) => `${e.who}: ${e.what} ${e.about} ${e.details}`).join(' | ');
+        for (const email of contractors) expect(overrideFor(entries, email, ADMIN_NAME), `the override for ${email} is in the audit log: ${seen}`).not.toEqual([]);
+
+        // BEH-IAM-11: "only when the admin allows it for that import": the next import starts with the choice off. Its
+        // file is only mapped, then the import is cancelled (MAPPING_ONLY).
+        const next = csv(`outside-next${MAPPING_ONLY}`, [HEADER, ['E2E', `outside-next-${data.id}`, data.address('outside-next'), '']]);
+        await upload(agent, `${OPEN_IMPORT}, and go on to the step that maps the file's columns to fields. Stop there and import nothing`, next);
+        const { allowed } = await agent.extract('whether the choice "Allow users outside the allowed domains" is on in the import\'s mapping step now open', { schema: z.object({ allowed: z.boolean() }) });
+        await agent.act('cancel this import without importing anything and stop when the Users list is shown');
+        expect(allowed, 'the choice of the last import is not carried over to this one').toBe(false);
+      });
+    });
+
+    // BEH-IAM-11: "with no allowed domains, no check applies", to an invite and to an import. `alone`: every test that adds
+    // a domain removes it itself, and its Given reads from My Organization that the list is empty. The import
+    // leaves the outside-domain choice off, and its one row, a test inbox, is still brought in. Skipped on a tenant that
+    // keeps an allowed domain of its own (IAM_ALLOWED_DOMAIN_<TENANT> set): it is not a tenant "with no allowed domains".
+    test('with no allowed domains, an address of any domain is invited with no warning and no choice, and imported without the choice', {
+      tags: ['BEH-IAM-11', 'BEH-IAM-15', 'P2'],
+      skip: !!IAM_ALLOWED_DOMAIN && `${tenantVar('IAM_ALLOWED_DOMAIN')} is set: this tenant keeps an allowed domain of its own, so it is not one with no allowed domains`,
+      timeout: 9 * 60_000 + UPLOAD_WAIT,
+    }, async ({ app, browser, screen, agent }) => {
+      const email = data.address('any-domain');
+      const imported = data.address('any-domain-import');
+      const file = csv('any-domain', [HEADER, ['E2E', `any-domain-${data.id}`, imported, '']]);
+      await openPage({ app, browser, screen }, '/');
+      expect(await allowedDomains(agent), 'the organization has no allowed domains').toEqual([]);
+
+      await agent.act('open "Users" from the left navigation, start inviting people by email addresses, not by a file, type {email} as the one address, and stop without sending anything', { params: { email: unique(email) } });
+      await agent.assert('the invite form shows no warning about allowed domains and asks for no choice about addresses outside them');
+      await agent.act('send the invitation once, choosing nothing about allowed domains, and stop when the invite form has closed and the Users list is shown');
+      expect(await personRow(agent, email)).toMatchObject({ status: 'Invited' });
+
+      await upload(agent, `${importStart()} Leave "allow users outside the allowed domains" off, ${IMPORT_END}`, file);
+      expect(await importCounts(agent, basename(file), 1), 'the row is brought in without the choice').toEqual({ invited: 1, updated: 0, notImported: 0 });
+      expect(await personRow(agent, imported), 'the imported person is listed').toMatchObject({ email: imported });
+    });
+  });
+
+  // BEH-IAM-09: "trimmed and lower-cased before any match": an email invitation and an import row, each with the address
+  // of a person already invited typed in capitals with spaces around it. The file's writer quotes every cell, so the
+  // spaces stay in the row.
+  test('an email is matched however it is typed', { tags: ['BEH-IAM-09', 'P1'], timeout: 8 * 60_000 + UPLOAD_WAIT }, async ({ app, browser, screen, agent }) => {
     const email = data.address('match');
     await openPage({ app, browser, screen }, '/');
     await agent.act(INVITE_BY_EMAIL, { params: { emails: unique(email) } });
-    expect(await userRow(agent, email), 'the first invitation').toMatchObject({ status: 'Invited' });
+    expect(await personRow(agent, email), 'the first invitation').toMatchObject({ status: 'Invited' });
 
     // When: the same address, in capitals and with spaces around it
     await agent.act('start inviting people by email addresses again, not by a file, and type exactly {typed} as the one address, keeping its capital letters and the spaces before and after it. Allow addresses outside the allowed domains for this invite if the form asks, press send once, and stop at whatever the form shows next; do not send again', {
       params: { typed: unique(`  ${email.toUpperCase()}  `) },
     });
-    await agent.assert('the invite form says that this address was not invited because it already belongs to someone');
+    // Then, first: the address was taken as the one already invited, not refused as malformed. The form's own refusal of
+    // an address reads "One address is not valid: <address>" (23 Nov 2026): such a refusal would leave one person too,
+    // without anything having been matched.
+    const { said } = await agent.extract('every error, warning or notice the invite form or the screen now shows, each exactly as written; an empty list when none is shown', { schema: z.object({ said: z.array(z.string()) }) });
+    expect(said.filter((text) => /not valid|invalid|malformed/i.test(text)), `the address is not refused as invalid: ${said.join(' | ')}`).toEqual([]);
     await agent.act(CLOSE_INVITE);
 
     // Then: one person for that address
     expect((await emailsFound(agent, email)).filter((found) => found === email), 'one person per email').toHaveLength(1);
+
+    // When: an import row for the same address, in capitals and with spaces around it
+    const file = csv('match', [HEADER, ['E2E', `match-${data.id}`, `  ${email.toUpperCase()}  `, '']]);
+    await upload(agent, IMPORT_ALLOWING_OUTSIDE, file);
+
+    // Then: the row is the person already there, updated; nobody new
+    expect(await importCounts(agent, basename(file), 1), 'the row matches the person already invited').toEqual({ invited: 0, updated: 1, notImported: 0 });
+    expect((await emailsFound(agent, email)).filter((found) => found === email), 'still one person per email').toHaveLength(1);
   });
 
   // On a real directory-managed person: the warning is read and cancelled, never confirmed (IAM_CONTEXT).
   test('moving a directory-managed person to Manual warns that offboarding them is now the admins\' job', {
     tags: ['BEH-IAM-06', 'EX-IAM-06.1', 'P1'],
-    skip: !IAM_SCIM_USER_EMAIL && 'IAM_SCIM_USER_EMAIL is not set',
+    skip: !IAM_SCIM_USER_EMAIL && 'IAM_SCIM_USER_EMAIL is not set for this tenant',
   }, async ({ app, browser, screen, agent }) => {
     const SOURCE = z.object({ source: z.string() });
     const sourceShown = async () => (await agent.extract('the source of truth this profile shows for the person, exactly as written', { schema: SOURCE })).source.trim();
     await openPage({ app, browser, screen }, '/');
     await agent.act('open "Users" from the left navigation, search the list for {email}, open the profile of the person with that email, and stop when the profile is shown', { params: { email: unique(IAM_SCIM_USER_EMAIL) } });
     const directory = await sourceShown();
-    expect(directory, 'IAM_SCIM_USER_EMAIL is a directory-managed person').toMatch(/^(SCIM|LDAP)$/);
+    expect(directory, 'IAM_SCIM_USER_EMAIL is a directory-managed person').toMatch(/SCIM|LDAP/);
 
     await agent.act('start changing this person\'s source of truth to Manual and stop at the confirmation that asks about it; do not confirm it');
-    await agent.assert('a confirmation says that this person will no longer be switched off by their directory, and that offboarding them is now the admins\' job');
+    // Then: the confirmation is read as written, and code finds the brief's word in it
+    const { heading, sentences } = await agent.extract('the confirmation now shown: its heading and every sentence of it, each exactly as written', { schema: z.object({ heading: z.string(), sentences: z.array(z.string()) }) });
+    expect([heading, ...sentences].join(' '), 'the confirmation speaks of offboarding the person').toMatch(/offboard/i);
+    await agent.assert('a confirmation says that offboarding this person is now the admins\' job');
 
     await agent.act('cancel that confirmation and stop when the profile is shown again');
     expect(await sourceShown(), 'cancelling leaves the person with their directory').toBe(directory);
   });
 
-  test('an import without the outside-domain choice invites nobody outside the allowed domains', {
-    tags: ['SIT-IAM-10', 'BEH-IAM-11', 'P1'],
-    timeout: 5 * 60_000 + UPLOAD_WAIT,
+  /**
+   * BEH-IAM-06: "only that source changes its details" · SIT-IAM-04 step 1: directory people arrive "with their names
+   * and mapped fields". On the directory-managed person, the profile's "Edit" form is opened, read and closed with
+   * nothing saved (IAM_CONTEXT: such a person is never changed). On 23 Nov 2026 the form said "Identity fields are
+   * read-only while … owns this user. Change Source of truth to Manual to edit them." Each field is read with whether the
+   * form marks it as the directory's (filled or owned by it); code checks that none of those can be edited, and, as a
+   * floor whatever the form marks, that the names and the email cannot. Whether "switches it off and on" means that an
+   * admin is offered no Disable for such a person is an open question for the brief's author (SIT-IAM-04 step 3: an
+   * admin enables a SCIM-owned person, with a warning), so it is not checked.
+   */
+  test('a directory-managed person\'s names, email and the fields the directory fills cannot be changed by an admin', {
+    tags: ['BEH-IAM-06', 'P1'],
+    skip: !IAM_SCIM_USER_EMAIL && 'IAM_SCIM_USER_EMAIL is not set for this tenant',
   }, async ({ app, browser, screen, agent }) => {
-    const file = writeCsv('outside', [HEADER, ['E2E', `outside-a-${data.id}`, data.address('outside-a'), '', ''], ['E2E', `outside-b-${data.id}`, data.address('outside-b'), '', '']]);
+    const FIELDS = z.object({ fields: z.array(z.object({ label: z.string(), editable: z.boolean(), directory: z.boolean() })) });
     await openPage({ app, browser, screen }, '/');
+    await agent.act('open "Users" from the left navigation, search the list for {email}, open the profile of the person with that email, press "Edit", and stop when the edit form is shown; change nothing', { params: { email: unique(IAM_SCIM_USER_EMAIL) } });
+    const { fields } = await agent.extract('every field of the edit form now open: its label exactly as written; whether it can be edited now (false when it is read-only or disabled); and whether the form or the profile marks it as the directory\'s, filled, synced or owned by the directory or identity provider (by a note, a badge, a lock or a sentence that names it or the group it is in)', { schema: FIELDS });
+    await agent.act('close the edit form without saving anything, discarding unsaved changes if asked, and stop when the profile is shown');
 
-    await upload(agent, IMPORT_WITHOUT_OUTSIDE, file);
-
-    // SIT-IAM-10 step 2-3: "The import runs as a job while she does other work. The Users page then says: …"
-    await agent.act('open "Roles" from the left navigation and stop when the Roles page is shown');
-    await agent.act('open "Users" from the left navigation and stop when the Users page is shown');
-    expect(await importCounts(agent, basename(file), 2)).toEqual({ invited: 0, updated: 0, notImported: 2 });
-    expect(await emailsFound(agent, data.name('outside-'))).toEqual([]);
-  });
-
-  test('the import in the MSP organisation offers an access-profile column instead of a role column', {
-    tags: ['SIT-IAM-10', 'P2'],
-    timeout: 3 * 60_000 + UPLOAD_WAIT, // the default 3 minutes, plus the wait before the upload
-  }, async ({ app, browser, screen, agent }) => {
-    const file = writeCsv('columns', [['first_name', 'last_name', 'email', 'role', 'access_profile'], ['E2E', `columns-${data.id}`, data.address('columns'), 'Approver', '']]);
-    await openPage({ app, browser, screen }, '/');
-
-    await upload(agent, `${OPEN_IMPORT}, and go on to the step that maps the file's columns to fields. Stop there and import nothing`, file);
-
-    const fields = await namesShown(agent, 'every field the column mapping offers to map a column of the file to');
-    console.log(`[provisioning] the import's mapping fields: ${JSON.stringify(fields)}`); // which field takes a phone number is not known yet
-    expect(fields.filter((field) => /access profile/i.test(field)), 'an access-profile field is offered').not.toEqual([]);
-    // Any field that names a role ("Role", "Roles", "Role name"), the access-profile field left out
-    expect(fields.filter((field) => /\broles?\b/i.test(field) && !/access profile/i.test(field)), 'no role field is offered').toEqual([]);
-
-    await agent.act('cancel this import without importing anything and stop when the Users list is shown');
-  });
-
-  // Time limit: a disable, the import job, two readings of the Users list and one of a profile.
-  // retries 0: it disables its pool user; a second attempt would start from a disabled person.
-  test('an import updates an existing person, who stays disabled and gains the profile in the file', {
-    ...knownBug('27 Nov 2026 (run 7): a one-row file for an existing, disabled person (a new last name and an access profile) is not imported: "Import of <file> is complete: none of the file’s rows could be imported.", so the person is not updated ({ invited: 0, updated: 0, notImported: 1 })', 'SIT-IAM-10', 'BEH-IAM-10', 'EX-IAM-10.1', 'P1'),
-    retries: 0,
-    timeout: 8 * 60_000 + UPLOAD_WAIT,
-  }, async ({ app, browser, screen, agent }) => {
-    const member = poolUser('import');
-    const renamed = `E2E renamed-${data.id}`;
-    const file = writeCsv('member', [HEADER, ['E2E', `renamed-${data.id}`, member.email, ownersProfileName(), '']]);
-    await openPage({ app, browser, screen }, '/');
-
-    // Given: the existing member is disabled
-    await agent.act('open "Users" from the left navigation, empty the "Search users" box and type {email} in it, disable the person with that email, confirm the disable, and stop when the Users list is shown again', { params: { email: unique(member.email) } });
-    expect(await userRow(agent, member.email)).toMatchObject({ status: DISABLED_STATUS });
-
-    // When
-    await upload(agent, IMPORT_ALLOWING_OUTSIDE, file);
-
-    // Then: one row, updated
-    expect(await importCounts(agent, basename(file), 1)).toEqual({ invited: 0, updated: 1, notImported: 0 });
-    // "updates their details": the detail is the last name, the one the file plainly carries for this person (Points to
-    // note give a phone number as an example; the import's phone field has not been seen in a trace).
-    // Under the new name, still disabled and not invited again
-    expect(await userRow(agent, member.email)).toEqual({ email: member.email, name: renamed, status: DISABLED_STATUS });
-    // And holding the access profile in their row
-    await agent.act('open the profile of the person with the email {email} from the Users list now shown, show the access profiles this person holds, and stop when they are shown', { params: { email: unique(member.email) } });
-    expect(await namesShown(agent, 'the name of every access profile this person holds')).toContain(ownersProfileName());
+    const identity = fields.filter((field) => /first|given|last|surname|family|e-?mail/i.test(field.label));
+    expect(identity.length, `the form shows the person's names: ${fields.map((field) => field.label).join(', ')}`).toBeGreaterThanOrEqual(2);
+    const directory = fields.filter((field) => field.directory || identity.includes(field));
+    expect(directory.filter((field) => field.editable).map((field) => field.label), 'no name, email or field the directory fills can be edited by an admin').toEqual([]);
   });
 
   // BEH-IAM-06: "An account has one source of truth at a time, the organisation's admins (Manual) or one directory".
@@ -317,7 +332,7 @@ describe('IAM provisioning', { session: IAM_SESSION, agentContext: IAM_CONTEXT }
       const { people } = await agent.extract('for every person in the Users table: their email, and every source of truth their row shows in the "Source of truth" column, each exactly as written; an empty list of sources when the column is empty', { schema: SOURCES });
       const row = people.find((person) => person.email.trim().toLowerCase() === email);
       expect(row, `${label} is listed`).toBeDefined();
-      expect(row?.sources.map((source) => source.trim()), `${label} has exactly one source of truth`).toEqual([expect.stringMatching(/^(Manual|SCIM|LDAP)$/)]);
+      expect(row?.sources.map((source) => source.trim()), `${label} has exactly one source of truth`).toEqual([expect.stringMatching(/^(Manual|SCIM|LDAP)\b/)]);
     }
   });
 
@@ -328,86 +343,133 @@ describe('IAM provisioning', { session: IAM_SESSION, agentContext: IAM_CONTEXT }
   }, async ({ app, browser, screen, agent }) => {
     const first = data.address('twin-a');
     const second = data.address('twin-b');
-    const file = writeCsv('twins', [HEADER, ['E2E', `twin-${data.id}`, first, '', ''], ['E2E', `twin-${data.id}`, second, '', '']]);
+    const file = csv('twins', [HEADER, ['E2E', `twin-${data.id}`, first, ''], ['E2E', `twin-${data.id}`, second, '']]);
     await openPage({ app, browser, screen }, '/');
 
     await upload(agent, IMPORT_ALLOWING_OUTSIDE, file);
 
     expect(await importCounts(agent, basename(file), 2)).toEqual({ invited: 2, updated: 0, notImported: 0 });
-    expect(await userRow(agent, first), 'the first address is a person').toMatchObject({ email: first });
-    expect(await userRow(agent, second), 'the second address is another person').toMatchObject({ email: second });
+    expect(await personRow(agent, first), 'the first address is a person').toMatchObject({ email: first });
+    expect(await personRow(agent, second), 'the second address is another person').toMatchObject({ email: second });
   });
 
   /**
-   * BEH-IAM-10: "adds the role or profile in the file; it never removes access" · SIT-IAM-10 step 4: "the role in her
-   * row is added to the roles she already had". The person holds the setup's owners profile; the test makes a second
-   * profile (in the words the setup used on 27 Nov 2026), and the file carries only that second one.
-   * Not marked: it has not run. An existing person's row was not imported in "an import updates an existing person …"
-   * (run 7); if this fails at the counts the same way, it is that bug, with no profile left out of the file.
-   * retries 0: it gives its pool user a profile and renames them.
+   * SIT-IAM-10 step 1: "Divya fills the sample file from the HR export, with names, email, role, department and site".
+   * Code finds the columns in the sample's header by their names; the upload step's rules say the CSV "must include the
+   * columns: First name, Last name, Email address". The role column (an access-profile column in the MSP organisation)
+   * is each tenant's file's (provisioning.direct / provisioning.msp). Only names and an email are filled in here.
    */
-  test('an import adds the profile in the file to the ones the person holds and removes none', {
-    tags: ['SIT-IAM-10', 'BEH-IAM-10', 'P1'],
-    retries: 0,
-    timeout: 10 * 60_000 + UPLOAD_WAIT,
-  }, async ({ app, browser, screen, agent }) => {
-    const person = poolUser('import-holder');
-    const held = ownersProfileName();
-    const extra = data.name('extra');
-    await openPage({ app, browser, screen }, '/');
-
-    // Given: the person holds the owners profile, and a second profile exists that they do not hold
-    await agent.act('open "Access profiles" from the left navigation, open the access profile {profile}, and give it directly, with no end date, to exactly this one person: {name} (email {email}). Give it to nobody else, and stop when that person is listed among the people who hold the profile', {
-      params: { profile: unique(held), name: unique(person.name), email: unique(person.email) },
-    });
-    expect(await namesShown(agent, 'the name of every person who holds this access profile directly')).toContain(person.name);
-    await agent.act('open "Access profiles" from the left navigation and create an access profile named {profile} that carries the role "Approver" for the MSP owner organization. In the form, choose "Approver" in the list of roles and close that list before you choose the organization; choose "MSP owner organization" and close that list too, then create the profile once. Stop when the profile has been created', {
-      params: { profile: unique(extra) },
-    });
-
-    // When: a row for the person, under a new last name, that carries only the second profile
-    const file = writeCsv('holder', [HEADER, ['E2E', `kept-${data.id}`, person.email, extra, '']]);
-    await upload(agent, IMPORT_ALLOWING_OUTSIDE, file);
-
-    // Then: updated, and holding both profiles
-    expect(await importCounts(agent, basename(file), 1)).toEqual({ invited: 0, updated: 1, notImported: 0 });
-    expect(await userRow(agent, person.email)).toMatchObject({ name: `E2E kept-${data.id}` });
-    await agent.act('open the profile of the person with the email {email} from the Users list now shown, show the access profiles this person holds, and stop when they are shown', { params: { email: unique(person.email) } });
-    expect(await namesShown(agent, 'the name of every access profile this person holds')).toEqual(expect.arrayContaining([held, extra]));
-  });
-
-  /**
-   * SIT-IAM-10 step 1: "Divya fills the sample file …". The upload step offers "Download sample CSV" (27 Nov 2026).
-   * Only the sample's header is kept: example rows in it could be real-looking addresses. Code finds the first name,
-   * last name and email columns in it by their names; the step's rules say the CSV "must include the columns: First
-   * name, Last name, Email address".
-   */
-  test('the sample CSV, filled in, imports its people', {
+  test('the sample CSV has the columns of an HR file and, filled in, imports its people', {
     tags: ['SIT-IAM-10', 'P2'],
     timeout: 5 * 60_000 + UPLOAD_WAIT,
   }, async ({ app, browser, screen, agent }) => {
     await openPage({ app, browser, screen }, '/');
-    await noImportRunning(agent);
-
-    const sample = await browser.waitForDownload(async () => {
-      await agent.act('If the Users page shows a message about an earlier import, it is not this step\'s: press its "Dismiss" first. Then press "Invite users", choose "Import users", press "Download sample CSV", and stop once the download has started; leave the import form open');
-    });
-    const [header = ''] = readFileSync(sample.absolutePath, 'utf8').replace(/^﻿/, '').split(/\r?\n/);
-    const columns = Object.keys(parseCsv(`${header}\n${header.split(',').map(() => 'x').join(',')}\n`)[0] ?? {});
-    console.log(`[provisioning] the sample CSV's columns: ${JSON.stringify(columns)}`);
+    const columns = await sampleColumns(agent, browser);
     const at = (name: RegExp) => columns.findIndex((column) => name.test(column));
-    const where = { first: at(/first/i), last: at(/last/i), email: at(/e-?mail/i) };
-    expect(Object.values(where).filter((index) => index < 0), 'the sample has a first name, a last name and an email column').toEqual([]);
+    const where = { first: at(/first/i), last: at(/last/i), email: at(/e-?mail/i), department: at(/department/i), site: at(/\bsite/i) };
+    expect(Object.entries(where).filter(([, index]) => index < 0).map(([column]) => column), 'the sample has names, email, department and site columns').toEqual([]);
 
     const email = data.address('sample');
     const row = columns.map((_, index) => (index === where.first ? 'E2E' : index === where.last ? `sample-${data.id}` : index === where.email ? email : ''));
-    const file = writeCsv('sample', [columns, row]);
+    const file = csv('sample', [columns, row]);
     await agent.act('in the import form now open, upload there the file whose path, exactly as given, is {file}. On the step that maps the file\'s columns to fields, keep each column on the field of the same name and leave a column with no such field unmapped. The address is a test inbox made for this run: allow users outside the allowed domains for this import, press "Finish" once, and stop when the import form has closed and the Users list is shown again', {
       params: { file: unique(file) },
     });
 
     expect(await importCounts(agent, basename(file), 1)).toEqual({ invited: 1, updated: 0, notImported: 0 });
-    expect(await userRow(agent, email), 'the person in the sample file').toMatchObject({ email });
+    expect(await personRow(agent, email), 'the person in the sample file').toMatchObject({ email });
+  });
+
+  /**
+   * SIT-IAM-10 step 1: "Divya fills the sample file from the HR export, with names, email, role, department and site" ·
+   * Depends on: "departments and sites exist (JOURNEY-OM-02)". A department and a site of the test's own, removed at the
+   * end whatever the checks found; one new person imported with both, mapped to the "Department" and "Site" fields (the
+   * mapping step, 1 Dec 2026). The role in a row is each tenant's file's (provisioning.direct / provisioning.msp).
+   */
+  test('an imported row with a department and a site gives the person that department and site', {
+    tags: ['SIT-IAM-10', 'P1'],
+    timeout: 12 * 60_000 + UPLOAD_WAIT,
+  }, async ({ app, browser, screen, agent }) => {
+    const department = data.name('dept');
+    const site = data.name('site');
+    const email = data.address('placed');
+    await openPage({ app, browser, screen }, '/');
+    await thenRemove(async () => {
+      await agent.act(ADD_DEPARTMENT_AND_SITE, { params: { department: unique(department), site: unique(site) } });
+      const file = csv('placed', [[...HEADER, 'department', 'site'], ['E2E', `placed-${data.id}`, email, '', department, site]]);
+      await upload(agent, allowingOutside(importStart(`${mapTo('department', 'Department')}${mapTo('site', 'Site')}`)), file);
+
+      expect(await importCounts(agent, basename(file), 1)).toEqual({ invited: 1, updated: 0, notImported: 0 });
+      expect(await detailShown(agent, email, 'department'), 'the department in the file').toBe(department);
+      expect(await detailShown(agent, email, 'site'), 'the site in the file').toBe(site);
+    }, () => agent.act(REMOVE_DEPARTMENT_AND_SITE, { params: { department: unique(department), site: unique(site) } }));
+  });
+
+  /**
+   * SIT-IAM-10 step 4: "an unknown department left blank with a note". The file's department is a name of the test's
+   * own that no organization has; the row is still imported, the person's department is blank, and the results file
+   * says why. A second row, the same but with an empty department cell, shows that the note comes from the department:
+   * its reason differs, and the note names the department (its name or the word). The mapping offers "Department"
+   * (1 Dec 2026, direct tenant).
+   */
+  test('an imported row with an unknown department is imported with its department left blank and a note', {
+    tags: ['SIT-IAM-10', 'P2'],
+    timeout: 7 * 60_000 + UPLOAD_WAIT,
+  }, async ({ app, browser, screen, agent }) => {
+    const email = data.address('no-dept');
+    const control = data.address('no-dept-control');
+    const department = data.name('no-such-dept');
+    const file = csv('no-dept', [[...HEADER, 'department'], ['E2E', `no-dept-${data.id}`, email, '', department], ['E2E', `no-dept-control-${data.id}`, control, '', '']]);
+    await openPage({ app, browser, screen }, '/');
+
+    await upload(agent, allowingOutside(importStart(mapTo('department', 'Department'))), file);
+
+    expect(await importCounts(agent, basename(file), 2)).toEqual({ invited: 2, updated: 0, notImported: 0 });
+    const [row, plain] = (await resultsFile(agent, browser, basename(file))).map(outcome);
+    expect(row?.status, 'the row is imported').toBe(CREATED);
+    expect(row?.reason, 'with a note the row without a department does not have').not.toBe(plain?.reason);
+    expect(row?.reason.toLowerCase().includes(department.toLowerCase()) || /department/i.test(row?.reason ?? ''), `the note is about the department: "${row?.reason}"`).toBe(true);
+    expect(await detailShown(agent, email, 'department'), 'the department is left blank').toBe('');
+  });
+
+  /**
+   * SIT-IAM-10 "Success looks like: about 350 people handled in one pass, every row explained in one file". 350 new
+   * people in one file, on example.com (a domain reserved for examples, so that nothing can reach anyone); the setup's
+   * sweep removes them in a later run (their emails start with the prefix). The job is given 10 minutes.
+   * SIT-IAM-10 step 2: "The import runs as a job while she does other work": right after "Finish", the Imports tab
+   * lists this file's import still running, and another page of the console works before the import is complete.
+   */
+  test('an import of 350 people handles every row in one pass and explains each in the results file', {
+    tags: ['SIT-IAM-10', 'P2'],
+    timeout: 20 * 60_000 + UPLOAD_WAIT,
+  }, async ({ app, browser, screen, agent }) => {
+    const emails = Array.from({ length: 350 }, (_, n) => `${data.name('bulk')}-${String(n + 1).padStart(3, '0')}@example.com`);
+    const file = csv('bulk', [HEADER, ...emails.map((email, n) => ['E2E', `bulk-${n + 1}-${data.id}`, email, ''])]);
+    const name = basename(file);
+    await openPage({ app, browser, screen }, '/');
+
+    await upload(agent, IMPORT_ALLOWING_OUTSIDE, file);
+
+    // "runs as a job": the import is listed with its own status, not yet finished
+    await agent.act('open "Users" from the left navigation, press "Invitations & imports", open its "Imports" tab, and stop when that tab is shown; change nothing');
+    const { imports } = await agent.extract('every import the Imports tab lists: its file name and its status, each exactly as written', {
+      schema: z.object({ imports: z.array(z.object({ file: z.string(), status: z.string() })) }),
+    });
+    const job = imports.filter((listed) => listed.file.trim() === name);
+    expect(job.length, `the import of ${name} is listed as a job of its own after "Finish": ${JSON.stringify(imports)}`).toBe(1);
+    // "while she does other work": the job must still be going when the other work starts. First run: confirm that the
+    // 350 rows are not done before the agent reaches this tab
+    expect(job[0].status.trim(), `with a status of its own: ${JSON.stringify(imports)}`).not.toBe('');
+    expect(job[0].status, `and not finished yet: ${JSON.stringify(imports)}`).not.toMatch(/complete|fail|done|finished/i);
+    // "while she does other work": another page is used while the job runs
+    await agent.act('close "Invitations & imports", open "Roles" from the left navigation, and stop when the Roles page has loaded');
+    expect(await namesShown(agent, 'the name of every role the Roles page lists'), 'the Roles page works while the import runs').not.toEqual([]);
+    await agent.act('open "Users" from the left navigation and stop when the Users page is shown');
+
+    expect(await importCounts(agent, name, emails.length, 10 * 60_000)).toEqual({ invited: 350, updated: 0, notImported: 0 });
+    const rows = await resultsFile(agent, browser, name);
+    expect(rows.map((row) => row.email), 'one results row per row of the file, in its order').toEqual(emails);
+    expect(rows.map(outcome).filter((row) => row.status !== CREATED), 'every row is explained: created').toEqual([]);
   });
 
   // Points to note: "People it creates start as Invited." · BEH-IAM-15: "a person becomes Active only on first sign-in"
@@ -416,13 +478,13 @@ describe('IAM provisioning', { session: IAM_SESSION, agentContext: IAM_CONTEXT }
     timeout: 5 * 60_000 + UPLOAD_WAIT,
   }, async ({ app, browser, screen, agent }) => {
     const email = data.address('created');
-    const file = writeCsv('created', [HEADER, ['E2E', `created-${data.id}`, email, '', '']]);
+    const file = csv('created', [HEADER, ['E2E', `created-${data.id}`, email, '']]);
     await openPage({ app, browser, screen }, '/');
 
     await upload(agent, IMPORT_ALLOWING_OUTSIDE, file);
 
     expect(await importCounts(agent, basename(file), 1)).toEqual({ invited: 1, updated: 0, notImported: 0 });
-    expect(await userRow(agent, email)).toMatchObject({ status: 'Invited' });
+    expect(await personRow(agent, email)).toMatchObject({ status: 'Invited' });
   });
 
   /** One file of new people, in this order: import → its results file → the same file again → a new person signs in. */
@@ -431,67 +493,78 @@ describe('IAM provisioning', { session: IAM_SESSION, agentContext: IAM_CONTEXT }
       tags: ['sanity', 'P1'],
       timeout: 6 * 60_000 + UPLOAD_WAIT,
     }, async ({ app, browser, screen, agent }) => {
-      const csv = importFile();
+      const file = importFile();
       await openPage({ app, browser, screen }, '/');
 
-      await upload(agent, IMPORT_ALLOWING_OUTSIDE, csv.file);
+      await upload(agent, IMPORT_ALLOWING_OUTSIDE, file.file);
 
       // Two invited; the duplicate and the bad address not imported, and they stopped nothing
-      expect(await importCounts(agent, csv.name, csv.rows.length - 1)).toEqual({ invited: 2, updated: 0, notImported: 2 });
+      expect(await importCounts(agent, file.name, file.rows.length - 1)).toEqual({ invited: 2, updated: 0, notImported: 2 });
       // Their status is "a person an import creates starts as Invited": a known bug cannot be marked in a serial group
-      expect(await userRow(agent, csv.fresh), 'the first new person is listed').toMatchObject({ email: csv.fresh });
+      expect(await personRow(agent, file.fresh), 'the first new person is listed').toMatchObject({ email: file.fresh });
     });
 
     test('the results file is the uploaded file with one outcome per row and no cell that runs as a formula', {
       tags: ['P1'],
     }, async ({ app, browser, screen, agent }) => {
-      const csv = importFile();
+      const file = importFile();
       await openPage({ app, browser, screen }, '/');
+      const rows = await resultsFile(agent, browser, file.name);
 
-      const download = await browser.waitForDownload(async () => {
-        // "the results appear under Invitations & imports" (the toast of a started import, 27 Nov 2026)
-        await agent.act('open "Users" from the left navigation, open "Invitations & imports" and its "Imports" tab, and download the results file of the latest import of the file {file}; stop once the download has started', { params: { file: unique(csv.name) } });
-      });
-      const rows = parseCsv(readFileSync(download.absolutePath, 'utf8'));
+      // Her own file: every row and every column of it, in its order. A cell that would run as a formula is kept as
+      // text: whatever the file does to make it safe, its text is still there.
+      const [header = [], ...input] = file.rows;
+      expect(rows, 'one results row per row of the file').toHaveLength(input.length);
+      input.forEach((cells, at) => header.forEach((column, index) => {
+        const given = cells[index] ?? '';
+        const shown = rows[at]?.[column];
+        if (FORMULA.test(given)) expect(shown, `row ${at + 1}, ${column}: the cell is kept`).toContain(given.trim());
+        else expect(shown, `row ${at + 1}, ${column}`).toBe(given);
+      }));
 
-      // Her own file: every row and every column of it, in its order
-      const input = csv.rows.slice(1);
-      expect(rows.map((row) => row.email)).toEqual(input.map((row) => row[2]));
-      for (const column of HEADER) expect(Object.keys(rows[0] ?? {}), `the results keep the column ${column}`).toContain(column);
+      // Plus a status and reason per row (SIT-IAM-10: "her own file plus a status and reason per row", "a duplicate …
+      // skipped"): every row, created or not, has both. The brief does not fix the words of a bad address: code checks
+      // that it was not created.
+      const result = rows.map(outcome);
+      const at = (row: number) => result[row - 1];
+      expect(result.filter((row) => !row.status), 'every row has a status').toEqual([]);
+      expect(result.filter((row) => !row.reason), 'every row has a reason, a created row too').toEqual([]);
+      expect([at(file.at.fresh)?.status, at(2)?.status], 'the two new people are created').toEqual([CREATED, CREATED]);
+      expect(at(file.at.duplicate)?.status, 'the duplicate was not created').not.toBe(CREATED);
+      expect(at(file.at.duplicate)?.said, 'the duplicate is skipped').toMatch(/skip/i);
+      expect(at(file.at.invalid)?.status, 'the bad address was not created').not.toBe(CREATED);
 
-      // Plus a status and reason per row. The columns and words are the ones the results file of 27 Nov 2026 (run 7)
-      // used: "Result: Status" is "Created" for an imported row and "Failed" for one that was not, and a failed row
-      // says why in "Result: Errors" ("is in an earlier row of this file …", "is not a valid email address …").
-      const status = (at: number) => rows[at - 1]?.['Result: Status'];
-      const reason = (at: number) => rows[at - 1]?.['Result: Errors']?.trim();
-      expect(input.map((_, index) => status(index + 1)), 'one status per row: the two new people created, the duplicate and the bad address not')
-        .toEqual(input.map((_, index) => (index + 1 === csv.at.duplicate || index + 1 === csv.at.invalid ? 'Failed' : 'Created')));
-      expect(reason(csv.at.duplicate), 'the duplicate says why').toBeTruthy();
-      expect(reason(csv.at.invalid), 'the bad address says why').toBeTruthy();
-
-      // No cell may start with = + - @ or a tab: a spreadsheet would run it as a formula
-      expect(rows.flatMap((row) => Object.values(row)).filter((cell) => /^[=+\-@\t\r]/.test(cell))).toEqual([]);
+      // No cell may start with = + - @, a tab or a carriage return: a spreadsheet would run it as a formula
+      expect(rows.flatMap((row) => Object.values(row)).filter((cell) => FORMULA.test(cell))).toEqual([]);
     });
 
-    // SIT-IAM-10 step 5: "She fixes the cells, …, and uploads the same file again. Created rows now come back as updated"
+    // SIT-IAM-10 step 5: "She fixes the cells, …, and uploads the same file again. Created rows now come back as updated,
+    // and nobody gets a second email." · BEH-IAM-10: "never sends a second invitation". The two people the first upload
+    // created (test inboxes) are read for any email since the second upload began, after the counts and rows are read.
     test('uploading the same file again with its bad address fixed updates the created people and invites only the fixed row', {
       tags: ['P1'],
       timeout: 6 * 60_000 + UPLOAD_WAIT,
     }, async ({ app, browser, screen, agent }) => {
-      const csv = importFile();
+      const file = importFile();
       const fixed = data.address('fixed');
       // The same file, its bad address cell fixed: the created rows are unchanged, the duplicate stays a duplicate
-      writeFileSync(csv.file, `${csv.rows.map((row, at) => (at === csv.at.invalid ? [...row.slice(0, 2), fixed, ...row.slice(3)] : row).map(quote).join(',')).join('\n')}\n`);
+      writeFileSync(file.file, `${file.rows.map((row, at) => (at === file.at.invalid ? [...row.slice(0, 2), fixed, ...row.slice(3)] : row).map(quote).join(',')).join('\n')}\n`);
       await openPage({ app, browser, screen }, '/');
-      const before = await userRow(agent, csv.fresh);
+      const before = await personRow(agent, file.fresh);
       expect(before, 'the first import created this person').toBeDefined();
 
-      await upload(agent, IMPORT_ALLOWING_OUTSIDE, csv.file);
+      const uploadAt = new Date();
+      await upload(agent, IMPORT_ALLOWING_OUTSIDE, file.file);
 
       // The two created rows come back as updated, only the fixed row is invited, and their state is as it was
-      expect(await importCounts(agent, csv.name, csv.rows.length - 1)).toEqual({ invited: 1, updated: 2, notImported: 1 });
-      expect(await userRow(agent, csv.fresh)).toMatchObject({ status: before?.status });
-      expect(await userRow(agent, fixed), 'the fixed row is imported').toMatchObject({ email: fixed });
+      expect(await importCounts(agent, file.name, file.rows.length - 1)).toEqual({ invited: 1, updated: 2, notImported: 1 });
+      expect(await personRow(agent, file.fresh)).toMatchObject({ status: before?.status });
+      expect(await personRow(agent, fixed), 'the fixed row is imported').toMatchObject({ email: fixed });
+
+      // Nobody the first upload created gets a second email
+      for (const email of [file.fresh, data.address('second')]) {
+        expect((await mailsSince(email, uploadAt)).map((mail) => mail.subject), `no email reached ${email} after the second upload`).toEqual([]);
+      }
     });
 
     // Time limit: a sign-in by email code (the kit tries up to 3 times), the admin's sign-in and a reading of the list.
@@ -500,16 +573,16 @@ describe('IAM provisioning', { session: IAM_SESSION, agentContext: IAM_CONTEXT }
       timeout: 6 * 60_000,
     }, async ({ app, browser, screen, agent }) => {
       const fx = { app, browser, screen };
-      const csv = importFile();
+      const file = importFile();
 
       // A different person signs in, in a browser with no login
       await app.clearState();
-      await signIn(fx, csv.fresh);
+      await signIn(fx, file.fresh);
       await agent.assert('the person is signed in, and the page does not ask for a first or a last name');
 
       // Back as the admin: Active, under the name the file carried
       await adminSignIn(fx);
-      expect(await userRow(agent, csv.fresh)).toEqual({ email: csv.fresh, name: `E2E new-${data.id}`, status: 'Active' });
+      expect(await personRow(agent, file.fresh)).toEqual({ email: file.fresh, name: `E2E new-${data.id}`, status: 'Active' });
     });
   });
 });

@@ -5,10 +5,13 @@ import type { E2EConfig } from 'e2e';
 import { type Persona, PERSONAS } from './lib/charters.ts';
 import { env } from './lib/env.ts';
 import { pickModel } from './lib/model.ts';
+import { type Tenant, tenant, tenantEnv, tenantVar, testGlobs } from './lib/tenant.ts';
 
-const APP_URL = env('APP_URL');
+/** The tenant this run tests (lib/tenant.ts): each has its own deployment and its own admin. */
+const TENANT = tenant();
+const APP_URL = tenantEnv('APP_URL');
 if (!APP_URL) {
-  throw new Error('Set APP_URL — the URL of the deployed Motadata console (see .env.example)');
+  throw new Error(`Set ${tenantVar('APP_URL')} — the URL of the ${TENANT} tenant's console (see .env.example)`);
 }
 
 // When the staging site is behind HTTP basic auth (optional)
@@ -17,6 +20,8 @@ const basicAuthUser = env('BASIC_AUTH_USERNAME');
 const model = pickModel();
 
 const testInbox = env('MAILOSAUR_SERVER_ID');
+/** The account the suite signs in with (tests/app/auth.ts): never changed by any test. */
+const ADMIN_EMAIL = tenantEnv('APP_ADMIN_EMAIL');
 
 /**
  * `context` — what is true for every tester of this console; every model call reads it (the turns of act and
@@ -24,16 +29,23 @@ const testInbox = env('MAILOSAUR_SERVER_ID');
  * agent gets this, `default` too — `e2e explore` without `--agent` runs on it. A module's vocabulary is in
  * the module's `agentContext`.
  */
+/** What kind of tenant the console is opened in: the one sentence of the context that differs between tenants. */
+const TENANT_CONTEXT: Record<Tenant, string> = {
+  msp: 'The app under test is the Motadata admin console ("Motadata Fusion") of a managed service provider (MSP), opened in the MSP view of its own organization (the MSP owner organization); its client organizations appear in organization pickers.',
+  direct: 'The app under test is the Motadata admin console ("Motadata Fusion") of a direct customer: one organization, with no client organizations.',
+};
+
 const CONSOLE_CONTEXT = [
-  'The app under test is the Motadata admin console ("Motadata Fusion"), opened in the MSP view of organization "motadata" (the MSP owner organization); client organizations such as "acme" appear in organization pickers.',
+  TENANT_CONTEXT[TENANT],
   'People sign in with their work email and a 6-digit code sent to it.',
   'A signed-in page has a left "Settings" navigation and a main area. The navigation lists its pages under section labels (People & Access, Administration, Customization, Discovery, Account); each entry is a button that opens that page.',
   'A list page has a search box and other list controls above a table. Clicking a table row opens that item, in a side drawer or on its own page; every row has a "Row actions" (⋯) menu.',
   'Forms and confirmations open as dialogs or drawers on top of the page; while one is open, the navigation and the page behind it may not be listed. The result of an action is announced in a toast that disappears after a few seconds.',
   'Data arrives after the page appears: a "Loading …" status means it is still loading, not that it is empty.',
-  'The tenant is shared with real people and with other testers, so these rules always apply.',
-  'Never change, disable, delete or sign out the signed-in admin\'s own account, and never end its sessions. Never change, disable or delete the Tenant Owner.',
-  'Never turn on "Require SSO", and never change organization-wide sign-in or security settings.',
+  'The tenant is a test environment that other testers use too, so these rules always apply.',
+  `Never change, disable, delete or sign out the suite's admin account${ADMIN_EMAIL ? ` (${ADMIN_EMAIL})` : ''}, never end its sessions, never change its roles or access, and never hand the Tenant Owner role away from it.`,
+  'Try to disable, delete, give an end date to or otherwise change the Tenant Owner only when the instruction asks for exactly that attempt.',
+  'Never turn on "Require SSO" for the organization the suite\'s admin belongs to. Change an organization\'s sign-in or security settings (security policy, allowed domains, SSO connections, SCIM, break-glass accounts, Require SSO) only when the instruction asks for it.',
   `Never start anything that sends email to real people${testInbox ? `: when a flow needs an email address that the instruction does not give, use one ending in @${testInbox}.mailosaur.net (a test inbox)` : ''}.`,
 ].join(' ');
 
@@ -57,7 +69,8 @@ const STANCES: Record<Persona, string> = {
 
 export default {
   projectId: 'nightly-qa',
-  tests: 'tests/**/*.e2e.ts',
+  // Every test file but the other tenant's (`<name>.<tenant>.e2e.ts`): those are not discovered, so not reported as skipped.
+  tests: testGlobs(TENANT),
 
   targets: [
     {

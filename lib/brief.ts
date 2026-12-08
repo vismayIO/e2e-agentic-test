@@ -17,10 +17,17 @@ import { fileURLToPath } from 'node:url';
  */
 export interface BriefItem { id: string; clauses: string[] }
 
-/** How a clause is accounted for: the title of the test (tagged with the item's id) that checks it, or why no test can. */
-export type ClauseCover = { test: string } | { gap: string };
+/**
+ * How a clause is accounted for: the title of the test (tagged with the item's id) that checks it; the titles of the
+ * tests that check it together; or why no test can. `gap` next to `tests` names the part of the clause no test can
+ * check, and why — the clause then counts as partly covered.
+ */
+export type ClauseCover = { test: string } | { tests: readonly string[]; gap?: string } | { gap: string };
 /** `CLAUSES` in tests/<module>/coverage.ts: item id → clause, quoted from the brief → cover. */
 export type ClauseMap = Readonly<Record<string, Readonly<Record<string, ClauseCover>>>>;
+
+/** The test titles a cover names (none for a reason alone). */
+export const coverTitles = (cover: ClauseCover): readonly string[] => ('test' in cover ? [cover.test] : 'tests' in cover ? cover.tests : []);
 
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 
@@ -53,6 +60,32 @@ export function parseBrief(text: string, module: string): BriefItem[] {
 }
 
 /**
+ * The configurations of a brief (`CFG-<CODE>-<letter>`, part 5): every id that heads a `### ` section or a table
+ * row. Each is a kind of customer set-up, so it belongs to one kind of tenant (`TENANT_OF` in coverage.ts).
+ */
+export function parseConfigs(text: string, module: string): string[] {
+  const cfg = new RegExp(`^(?:### |\\| )(CFG-(?:${idCodes(module).join('|')})-[A-Z])(?= |$)`, 'gm');
+  return [...new Set([...text.matchAll(cfg)].map((m) => m[1]))];
+}
+
+/**
+ * The configurations each situation runs under: the CFG ids on its "Where:" line (up to the next `·`), such as
+ * `Where: CFG-IAM-C, CFG-IAM-B` or `Where: CFG-IAM-B; variant CFG-IAM-C`. Situations without one are absent.
+ */
+export function situationConfigs(text: string, module: string): Map<string, string[]> {
+  const codes = idCodes(module).join('|');
+  const heading = new RegExp(`^### (SIT-(?:${codes})-\\d+)(?= |$)`);
+  const cfg = new RegExp(`CFG-(?:${codes})-[A-Z]\\b`, 'g');
+  const where = new Map<string, string[]>();
+  let open: string | undefined;
+  for (const line of text.split('\n')) {
+    if (line.startsWith('#')) open = line.match(heading)?.[1];
+    else if (open && !where.has(open) && /Where:/.test(line)) where.set(open, [...new Set(line.split('Where:')[1].split('·')[0].match(cfg) ?? [])]);
+  }
+  return where;
+}
+
+/**
  * Brief → test traceability at clause level. Every clause of every item is in `clauses` with a test or a reason —
  * except an item that is in `gaps` and has no test at all (the whole item cannot be automated). A key of
  * `clauses` must be a clause of the brief, word for word: requirements are quoted, never rewritten.
@@ -70,9 +103,9 @@ export function clauseProblems(items: readonly BriefItem[], gaps: Readonly<Recor
         ...(wholeGap ? [] : wanted.filter((c) => !(c in given)).map((c) => `${id}: no test and no reason in CLAUSES for "${c}"`)),
         ...Object.entries(given).flatMap(([clause, cover]) => [
           ...(wanted.includes(clause) ? [] : [`${id}: CLAUSES quotes "${clause}", which the brief does not say in these words`]),
-          ...('test' in cover
-            ? (tests.includes(cover.test) ? [] : [`${id}: CLAUSES names the test "${cover.test}", and no test tagged ${id} has that title`])
-            : (cover.gap?.trim() ? [] : [`${id}: the reason for "${clause}" is empty`])),
+          ...coverTitles(cover).filter((t) => !tests.includes(t)).map((t) => `${id}: CLAUSES names the test "${t}", and no test tagged ${id} has that title`),
+          ...('tests' in cover && !cover.tests.length ? [`${id}: CLAUSES gives "${clause}" an empty list of tests`] : []),
+          ...('gap' in cover && !cover.gap?.trim() ? [`${id}: the reason for "${clause}" is empty`] : []),
         ]),
       ];
     }),
@@ -127,5 +160,21 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2]) {
     'EX-TICKETS-01.1': { 'Inbox no longer lists it.': { gap: ' ' } },
     'BEH-TICKETS-09': {},
   }, titles).length, 1 + 5 + 3 + 1);
+  // several tests for one clause, with the part none checks: fine; an unknown one among them and an empty list are not
+  const several = { 'BEH-TICKETS-01': { 'A ticket is in exactly one queue.': { tests: ['a ticket is in one queue'], gap: 'two queues at once need two mailboxes' } } };
+  assert.deepEqual(clauseProblems(items, { 'SIT-TICKETS-01': 'x', 'EX-TICKETS-01.1': 'x' }, several, titles), []);
+  assert.equal(clauseProblems(items, { 'SIT-TICKETS-01': 'x', 'EX-TICKETS-01.1': 'x' }, {
+    'BEH-TICKETS-01': { 'A ticket is in exactly one queue.': { tests: ['a ticket is in one queue', 'no such test'] } },
+  }, titles).length, 1);
+  assert.equal(clauseProblems(items, { 'SIT-TICKETS-01': 'x', 'EX-TICKETS-01.1': 'x' }, {
+    'BEH-TICKETS-01': { 'A ticket is in exactly one queue.': { tests: [] } },
+  }, titles).length, 1);
+  assert.deepEqual(parseConfigs(brief, 'tickets'), ['CFG-TICKETS-A']);
+  const where = situationConfigs([
+    '### SIT-TICKETS-01 — "one"', '**Who:** Asha  ·  Where: CFG-TICKETS-A  ·  Journeys: T-1',
+    '### SIT-TICKETS-02 — "two"', '**Who:** Ravi  ·  Where: CFG-TICKETS-B; variant CFG-TICKETS-C  ·  Journeys: CFG-TICKETS-D',
+    '### BEH-TICKETS-01 — not a situation', 'Where: CFG-TICKETS-A',
+  ].join('\n'), 'tickets');
+  assert.deepEqual([...where], [['SIT-TICKETS-01', ['CFG-TICKETS-A']], ['SIT-TICKETS-02', ['CFG-TICKETS-B', 'CFG-TICKETS-C']]]);
   console.log('brief ok');
 }

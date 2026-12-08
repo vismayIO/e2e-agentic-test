@@ -75,7 +75,7 @@ export interface NightlySummary {
 }
 
 /** This phase's raw output inside the final report folder: nightly.ts copies it here, the report's links point here. */
-export const rawBase = (p: PhaseRun): string => (p.kind === 'explore' ? `raw/explore/${p.id}` : `raw/${p.kind}`);
+export const rawBase = (p: PhaseRun): string => (p.kind === 'explore' ? `raw/explore/${p.id}` : `raw/${p.id}`);
 
 /** Where the test is written: `file:line`. */
 export const where = (t: TestRef): string => `${t.file}${t.line ? `:${t.line}` : ''}`;
@@ -84,7 +84,7 @@ export const where = (t: TestRef): string => `${t.file}${t.line ? `:${t.line}` :
 export const passedOfTotal = (r: RunView): string => `${r.passed}/${r.total}${r.skippedTests ? ` · ${r.skippedTests} skipped` : ''}`;
 
 /** The command that reruns the nightly's monkey charters with the same seed (the nightly runs on all modules; so does this). */
-export const monkeyRerun = (seed: number): string => `MONKEY_SEED=${seed} npm run monkey`;
+export const monkeyRerun = (seed: number, tenant: string): string => `APP_TENANT=${tenant} MONKEY_SEED=${seed} npm run monkey`;
 
 function readReport(dir: string): Report | undefined {
   const file = join(dir, 'report.json');
@@ -276,9 +276,28 @@ function decideVerdict(
   return { verdict: 'green', reasons: ['All tests passed, no major issue found'] };
 }
 
+/** The regression and the `alone` tests are one result in the report: counts added, lists joined. */
+function joinRuns(runs: { view: RunView; knownBugs: KnownBugs }[]): { view: RunView; knownBugs: KnownBugs } {
+  if (runs.length <= 1) return runs[0] ?? summarizeRun(undefined);
+  const views = runs.map((r) => r.view);
+  const sum = (k: 'durationMs' | 'passed' | 'failed' | 'flaky' | 'skippedTests' | 'total' | 'modelTokens') => views.reduce((n, v) => n + v[k], 0);
+  return {
+    view: {
+      ...views[0],
+      present: views.some((v) => v.present),
+      exitCode: views.find((v) => v.exitCode !== 0)?.exitCode ?? 0,
+      skipped: views.find((v) => v.skipped)?.skipped,
+      durationMs: sum('durationMs'), passed: sum('passed'), failed: sum('failed'), flaky: sum('flaky'),
+      skippedTests: sum('skippedTests'), total: sum('total'), modelTokens: sum('modelTokens'),
+      failures: views.flatMap((v) => v.failures), flakyTests: views.flatMap((v) => v.flakyTests), runErrors: views.flatMap((v) => v.runErrors),
+    },
+    knownBugs: { failing: runs.flatMap((r) => r.knownBugs.failing), fixed: runs.flatMap((r) => r.knownBugs.fixed) },
+  };
+}
+
 export function summarize(phases: PhaseRun[], cfg: NightlyConfig): NightlySummary {
   const smoke = summarizeRun(phases.find((p) => p.kind === 'smoke')).view;
-  const { view: regression, knownBugs } = summarizeRun(phases.find((p) => p.kind === 'regression'));
+  const { view: regression, knownBugs } = joinRuns(phases.filter((p) => p.kind === 'regression').map(summarizeRun));
   const explore = phases.filter((p) => p.kind === 'explore').map(summarizeExplore);
   const findings = explore.flatMap((x) => x.findings);
   const interruptedAt = phases.find((p) => p.exitCode === INTERRUPTED)?.id;

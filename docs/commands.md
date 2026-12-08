@@ -60,6 +60,19 @@ npx e2e run tests/app/smoke.e2e.ts --headed            # the console's own smoke
 
 IAM test files (all `tests/iam/<name>.e2e.ts`): `access-profiles`, `import`, `invite`, `roles`, `service-accounts`, `sessions`, `sign-in`, `smoke`, `users-lifecycle`. Every file except `smoke` first runs the IAM setup (about 5–7 minutes: it signs in 8 test users).
 
+## Tenants: MSP and direct
+
+Every command runs on one tenant: `APP_TENANT` (`msp` when unset). Each tenant has its own URL and admin in `.env` (`APP_URL_MSP`, `APP_ADMIN_EMAIL_MSP`, `APP_URL_DIRECT`, `APP_ADMIN_EMAIL_DIRECT`). Give the direct run its own output folder, so the two reports and `retest` do not mix:
+
+```bash
+npm run smoke -- -- --headed                                                # the MSP tenant
+APP_TENANT=direct npm run smoke -- -- --headed --output .e2e/direct          # the direct customer's tenant
+APP_TENANT=direct npm run regression -- iam -- --headed --output .e2e/direct
+APP_TENANT=direct npx e2e list                                              # what runs there (MSP-only tests show as skipped)
+```
+
+`npm run nightly` runs both tenants by itself.
+
 ## 4. By priority or tag
 
 Every test has one priority tag: `P0`, `P1` or `P2`.
@@ -115,6 +128,8 @@ npm run nightly                                          # smoke → regression 
 npm run nightly -- --headed                              # with the browser visible
 systemd-inhibit --what=idle:sleep npm run nightly        # keep the laptop awake while it runs
 NIGHTLY_FAIL_ON=never npm run nightly                    # exit 0 even on a RED verdict
+npm run regression:all                                   # both tenants: smoke → regression → alone, one report,
+                                                         #   no exploration and no stage time limits (every test runs)
 ```
 
 ## 7. Looking at results

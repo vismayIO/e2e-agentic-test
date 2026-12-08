@@ -28,7 +28,7 @@ export default {
   monkey: [
     { route: '/users', form: 'the "Invite via email" form under "Invite users"' },
     { route: '/roles', form: 'the "Create role" form' },
-    { route: '/access-profiles', form: 'the "Create access profile" form' },
+    { route: '/access-profiles', form: 'the "Create access profile" form', tenant: 'msp' },
     { route: '/service-accounts', form: 'the "Create service account" form' },
   ],
   charters: [
@@ -39,6 +39,7 @@ export default {
     },
     {
       id: 'access-state',
+      tenant: 'msp',
       persona: 'explorer',
       goal: `Starting at /roles, create a custom role named "${X}role" with one permission, then on /access-profiles create an access profile named "${X}profile" that carries that role for the MSP owner organization, reloading the page and going back after each step; report state that is lost, stale or different after a reload.`,
     },
@@ -54,6 +55,7 @@ export default {
     },
     {
       id: 'access-numbers',
+      tenant: 'msp',
       persona: 'skeptic',
       goal: 'Starting at /roles, without changing anything and without opening any role or access profile, compare the summary tiles (total, built-in and custom, assigned and unused) with the type filter results and the rows of the table, then on /access-profiles compare the status filter results with the rows of that table; report every count or status that disagrees.',
     },
@@ -69,6 +71,7 @@ export default {
     },
     {
       id: 'profile-inputs',
+      tenant: 'msp',
       persona: 'fuzzer',
       goal: `Starting at /access-profiles, open "Create access profile" and run this matrix on the profile name, judging each entry before the next: "${X}" followed by unicode and emoji, by <b>x</b>, by trailing spaces, by padding to exactly 100 characters in total, and by padding to 101 characters, each submitted once with no role and no organization chosen and once with a role and the MSP owner organization, and last the name of a profile you just created a second time; report validation that is missing or wrong and any created name that the list shows differently from what was typed.`,
     },

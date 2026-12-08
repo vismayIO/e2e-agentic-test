@@ -28,7 +28,7 @@ function lines(meta: NightlyRunMeta, s: NightlySummary): { title: string; facts:
       ['Smoke', runFact(s.smoke)],
       ['Tests', runFact(r, ` · ${r.flaky} flaky`)],
       ['Known bugs', `${bugs.failing.length} still failing · ${bugs.fixed.length} fixed (remove the knownBug mark)`],
-      ['Explore', `${s.issues} issues · ${s.warnings} warnings${meta.monkeySeed !== undefined ? ` · ${monkeyRerun(meta.monkeySeed)}` : ''}`],
+      ['Explore', `${s.issues} issues · ${s.warnings} warnings${meta.monkeySeed !== undefined ? ` · ${monkeyRerun(meta.monkeySeed, meta.tenant)}` : ''}`],
       ['App', meta.appUrl],
     ],
     bullets: [...new Set(bullets)].slice(0, 10),

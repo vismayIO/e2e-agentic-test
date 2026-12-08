@@ -1,7 +1,8 @@
 # AI QA for the Motadata console — the whole pipeline every night, and any suite by hand (docs/testing.md).
 #
 # Settings → Secrets and variables → Actions:
-#   Variables : APP_URL, APP_ADMIN_EMAIL, MAILOSAUR_SERVER_ID (all three required), APP_NAME, AZURE_OPENAI_DEPLOYMENT
+#   Variables : per tenant (lib/tenant.ts) APP_URL_MSP + APP_ADMIN_EMAIL_MSP and APP_URL_DIRECT + APP_ADMIN_EMAIL_DIRECT,
+#               MAILOSAUR_SERVER_ID (all required); APP_ADMIN_NAME_MSP / APP_ADMIN_NAME_DIRECT, APP_NAME, AZURE_OPENAI_DEPLOYMENT
 #   Secrets   : model key (AZURE_API_KEY + AZURE_RESOURCE_NAME, or ANTHROPIC_API_KEY / OPENAI_API_KEY / AI_GATEWAY_API_KEY)
 #               MAILOSAUR_API_KEY                             (the console admin's sign-in code — without it the admin setup fails, run red)
 #               BASIC_AUTH_USERNAME / BASIC_AUTH_PASSWORD     (for staging basic auth, optional)
@@ -25,9 +26,11 @@ on:
       module:
         description: 'Module, such as iam (empty = all). nightly always runs all modules.'
         required: false
-      app_url:
-        description: 'To run against another URL (empty = vars.APP_URL)'
-        required: false
+      tenant:
+        description: 'Which tenant (lib/tenant.ts): msp or direct. nightly always runs both.'
+        type: choice
+        options: [msp, direct]
+        default: msp
 
 permissions:
   contents: read
@@ -40,12 +43,15 @@ concurrency:
 jobs:
   qa:
     runs-on: ubuntu-latest
-    # The nightly's stages have their own time limits (nightly.config.ts: smoke 10 + regression 45 + 6 charters × 8 = 103 min);
+    # The nightly's stages have their own time limits (nightly.config.ts), on each of the two tenants: (smoke 10 + regression 45)
+    # × 2 + 6 charters split between them × 8 = 158 min;
     # the job timeout is above their sum + install — if CI kills the job, no report is written.
-    timeout-minutes: 130
+    timeout-minutes: 180
     env:
       E2E_TELEMETRY_DISABLED: '1'
-      APP_URL: ${{ inputs.app_url || vars.APP_URL }}
+      APP_TENANT: ${{ inputs.tenant || 'msp' }} # a scheduled run has no inputs
+      APP_URL_MSP: ${{ vars.APP_URL_MSP }}
+      APP_URL_DIRECT: ${{ vars.APP_URL_DIRECT }}
       APP_NAME: ${{ vars.APP_NAME }}
       MAILOSAUR_SERVER_ID: ${{ vars.MAILOSAUR_SERVER_ID }} # test addresses are in this inbox: `npm test` needs it too
       SUITE: ${{ inputs.suite || 'nightly' }} # a scheduled run has no inputs
@@ -60,7 +66,7 @@ jobs:
       - run: npm ci
 
       # Typecheck + verify (tags, brief coverage, charters): the app is not opened, no model call, no secret
-      # (only the APP_URL and MAILOSAUR_SERVER_ID variables, which are read while tests are collected).
+      # (only the tenant's APP_URL_* and MAILOSAUR_SERVER_ID variables, which are read while tests are collected).
       # Catch a wrong tag or charter here, not in the middle of the night's run.
       - run: npm test
 
@@ -73,7 +79,7 @@ jobs:
       - name: Install browsers
         run: npx e2e-web install chromium --with-deps
 
-      # history.json of the previous nights → the trend in the report
+      # <tenant>.json of the previous nights → each tenant's trend in its report
       - name: Restore history
         if: ${{ env.SUITE == 'nightly' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -100,13 +106,20 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
           # --- Console admin login (sign-in code from Mailosaur) / staging protection ---
-          APP_ADMIN_EMAIL: ${{ vars.APP_ADMIN_EMAIL }}
-          APP_ADMIN_NAME: ${{ vars.APP_ADMIN_NAME }}
+          APP_ADMIN_EMAIL_MSP: ${{ vars.APP_ADMIN_EMAIL_MSP }}
+          APP_ADMIN_EMAIL_DIRECT: ${{ vars.APP_ADMIN_EMAIL_DIRECT }}
+          APP_ADMIN_NAME_MSP: ${{ vars.APP_ADMIN_NAME_MSP }}
+          APP_ADMIN_NAME_DIRECT: ${{ vars.APP_ADMIN_NAME_DIRECT }}
           MAILOSAUR_API_KEY: ${{ secrets.MAILOSAUR_API_KEY }}
           # --- Optional (README → IAM): when not set only those tests are skipped ---
-          IAM_SCIM_USER_EMAIL: ${{ vars.IAM_SCIM_USER_EMAIL }}
-          IAM_TEAM: ${{ vars.IAM_TEAM }}
-          IAM_TEAM_MEMBER_EMAIL: ${{ vars.IAM_TEAM_MEMBER_EMAIL }}
+          IAM_SCIM_USER_EMAIL_MSP: ${{ vars.IAM_SCIM_USER_EMAIL_MSP }}
+          IAM_SCIM_USER_EMAIL_DIRECT: ${{ vars.IAM_SCIM_USER_EMAIL_DIRECT }}
+          IAM_ALLOWED_DOMAIN_MSP: ${{ vars.IAM_ALLOWED_DOMAIN_MSP }}
+          IAM_ALLOWED_DOMAIN_DIRECT: ${{ vars.IAM_ALLOWED_DOMAIN_DIRECT }}
+          IAM_TENANT_OWNER_EMAIL_MSP: ${{ vars.IAM_TENANT_OWNER_EMAIL_MSP }}
+          IAM_TENANT_OWNER_EMAIL_DIRECT: ${{ vars.IAM_TENANT_OWNER_EMAIL_DIRECT }}
+          ORGANISATION_PORTAL_HOST_DIRECT: ${{ vars.ORGANISATION_PORTAL_HOST_DIRECT }}
+          ORGANISATION_PLAN_MSP: ${{ vars.ORGANISATION_PLAN_MSP }}
           BASIC_AUTH_USERNAME: ${{ secrets.BASIC_AUTH_USERNAME }}
           BASIC_AUTH_PASSWORD: ${{ secrets.BASIC_AUTH_PASSWORD }}
           # --- Notification (nightly; optional) ---

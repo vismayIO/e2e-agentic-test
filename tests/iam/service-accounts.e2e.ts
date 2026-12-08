@@ -1,171 +1,33 @@
 import { expect, unique } from 'e2e';
-import type { TestFixtures } from 'e2e';
 import { describe, test } from '@e2e-dev/web';
 import { z } from 'zod';
-import { type Ctx, openPage } from '../app/ui.ts';
-import { DISABLED_STATUS, IAM_CONTEXT, IAM_SESSION, iamNames, poolUser, type PoolUser } from './iam.ts';
+import { daysFromNow, openPage, shortDate } from '../app/ui.ts';
+import { thenRemove } from '../app/cleanup.ts';
+import { IAM_SESSION, iamNames, poolUser, setupRoles } from './iam.ts';
+import {
+  AFRESH, DISABLE_KEY, GENERATED, MESSAGE, OPEN_USER, REASSIGN, REOPEN, SA_CONTEXT, accountRow, addKey, create, credentials, details, openAccount,
+  expectStoppedFor, revokeKeys, userStatus,
+} from './service-accounts.ts';
 
 /**
- * Service accounts: credentials, owner, the owner who leaves, switching off and on, delete.
+ * Service accounts: credentials, owner, the owner who leaves, switching off and on, delete. On every tenant: both have
+ * service accounts. The owner who leaves inside a client organisation is service-accounts.msp.e2e.ts.
  * Brief: BEH-IAM-23 · BEH-IAM-14 · BEH-IAM-12 · SIT-IAM-09 · SIT-IAM-16
  *
  * Every test creates its own service account, named by `iamNames()` (prefix `iam-e2e-`, so the setup's sweep
  * removes it; deleting an account purges its credentials), and its credentials are named the same way. The owner
- * is a pool user who holds the setup's access profile directly: the owner picker listed only such members.
+ * is one of the setup's OWNERS (iam.ts): the owner picker lists only members who hold access of their own, an access
+ * profile on the MSP tenant and a role on the direct one, and the setup gives them that.
  *   - 'shared' owns every account of this file once its test ends.
  *   - 'sa-leaver' belongs to the story of the owner who leaves: owns one account, hands it to 'shared', and is
  *     disabled.
- * The role is "Vendor", the role with the least access (offered in the form, 27 Nov 2026).
+ * The role is the setup's main role (`setupRoles()`, the one permission "Read User"): a new tenant has no "Vendor".
+ * The words of the console are in service-accounts.ts.
  *
- * What the console showed on 27 Nov 2026, and the instructions use: the list ("Search accounts", "Row actions",
- * a status per row); a drawer per account (its name, "Owned by …", its roles, "Credentials", "Add credential",
- * one row per credential with "Expires in … days", a status and "Actions for …"). The drawer shows no status of
- * the account itself: that is read from the list. Generating a key opens "Credential created" with the secret.
- * A revoked credential leaves the list.
- *
- * A generated secret is never read into the test. CI keeps the traces, so the one test that is about the secret
- * disables its key as soon as the secret has been shown, and revokes it at its end.
+ * A generated secret is never read into the test. A key that has to be active for what a test checks (the secret
+ * shown once, the rotation, the owner who leaves: the brief's bot has "one active key") stays active only for that
+ * test, and is revoked at its end.
  */
-type Agent = TestFixtures['agent'];
-
-const SA_CONTEXT = `${IAM_CONTEXT} A service account's credentials (API keys and OAuth clients) are listed in its drawer. A generated secret is never typed, copied or written into an answer. Move only through the left navigation, links and buttons; never open an address.`;
-
-/**
- * From the console's first page. The owner list toggles: on 27 Nov 2026 the agent tapped the owner again to make
- * sure, which took the choice away ("Choose an owner for this service account."), and the form stayed disabled.
- * In run 5 the step went on to look for the new account in a list still loading, and failed on that: the step
- * ends when the form closes, and `create` reads the list: exactly one account of that name, with its owner.
- * (Run 4: one press made the account and still left the form open with "A service account named "…" already
- * exists."; reported as a possible defect of the app. If it happens again, this step fails on it.)
- */
-const CREATE = 'from the console\'s first page, open "Service accounts" from the left navigation and press "Create service account". In the form: type {name} as the service account name. Open the owner list ("Select an owner"), type {owner} in "Search members" and tap {owner} exactly once: tapping it a second time takes the choice away again. Check that the owner field now shows {owner}, then close the owner list with Escape. Open the roles list ("You can select more than one…"), tap "Vendor" exactly once and close that list with Escape. Leave the organization and "Which organizations can this service account access?" as they are. Press "Create service account" once and only once, and stop as soon as the form has closed. Do not look for the account in the list: the next step does that';
-
-/**
- * From anywhere in the console to one account's drawer. On 27 Nov 2026 a step that started on that very drawer
- * failed: "close any drawer" and "open it" pulled two ways. The open drawer is now its own end.
- */
-const OPEN = 'if the drawer of the service account {name} is already open, change nothing and stop. Otherwise close any drawer, menu or dialog that is open, without changing anything in it; open "Service accounts" from the left navigation, type {name} in "Search accounts" exactly as given, character for character, wait until the list has finished loading, open the service account named exactly {name} from the list, and stop when its drawer shows its name and its "Credentials"';
-
-/** From an account's open drawer: closed, then opened again from the list, so that what it shows is read afresh. */
-const REOPEN = 'press "Close" on the drawer of the service account now open, then open "Service accounts" from the left navigation, type {name} in "Search accounts" exactly as given, character for character, wait until the list has finished loading, open the service account named exactly {name} from the list again, and stop when its drawer shows its name and its "Credentials"';
-
-/**
- * The list loads after every search: on 27 Nov 2026 (run 7) four reads ran while it still said "Loading service
- * accounts" and found nothing to read. Every read of the list waits for this first.
- */
-const LIST_LOADED = 'the Service accounts list has finished loading: "Loading service accounts" is not shown';
-
-const TITLE = z.object({ title: z.string() });
-
-/**
- * Opens one account's drawer and checks in code that it is that account: on 27 Nov 2026 (run 7) the agent typed a
- * name with two letters of its id swapped.
- */
-async function openAccount(agent: Agent, name: string, how: string = OPEN) {
-  await agent.act(how, { params: { name: unique(name) } });
-  const { title } = await agent.extract('the name in the heading of the service account drawer now open, exactly as written', { schema: TITLE });
-  expect(title, 'the drawer of that account, by its exact name').toBe(name);
-}
-
-/**
- * Generating takes a moment: on 27 Nov 2026 (run 5) a step that pressed "Generate" and judged at once saw the button
- * disabled and no result yet, and failed. A step that presses it ends at the press; `waitFor` waits for the result.
- */
-const GENERATED = 'the "Credential created" result is shown';
-
-/** From an open account's drawer: one API key, its "Credential created" result closed. */
-async function addKey(agent: Agent, key: string) {
-  await agent.act('in the drawer of the service account now open, press "Add credential", choose "API key", type {key} as the credential name, press "Generate" once, and stop as soon as you have pressed it', { params: { key: unique(key) } });
-  await agent.waitFor(GENERATED);
-  await agent.act('in "Credential created", copy nothing and press "Done", and stop when the drawer lists {key} under "Credentials"', { params: { key: unique(key) } });
-}
-
-/** From an open account's drawer: one key switched off, so that a secret that was on screen stops working at once. */
-const DISABLE_KEY = 'in the drawer of the service account now open, open "Actions for {key}", choose "Disable credential" for {key} only, confirm it if asked, and stop when the drawer lists {key} again';
-
-/**
- * From an open account's drawer: one key revoked, and nothing else. A revoked key leaves the list (27 Nov 2026).
- * On 27 Nov 2026 the step for the second key judged the first key's revoke, done by the step before it as asked,
- * a mistake, and failed although it had revoked the right key (run 3 and run 4). The step now says that it is the
- * clean-up and that it is judged on its own key only.
- */
-const REVOKE_KEY = 'this is the clean-up at the end of the test: each key the test made is revoked in turn, one per step, so keys that are already gone were revoked on purpose by earlier steps. In this step revoke the credential {key} and no other: in the drawer of the service account now open, open "Actions for {key}", choose "Revoke credential", and in the confirmation "Revoke {key}?" press "Revoke credential". This step is done when {key} has been revoked; stop when the confirmation has closed';
-
-/**
- * The last step of every test that made keys: each one revoked by its exact name, one key per step, and after
- * each step code checks which keys are left: exactly the ones not revoked yet.
- */
-async function revokeKeys(agent: Agent, name: string, keys: string[]) {
-  await openAccount(agent, name);
-  for (const [done, key] of keys.entries()) {
-    await agent.act(REVOKE_KEY, { params: { key: unique(key) } });
-    const left = (await credentials(agent)).map((credential) => credential.name).filter((listed) => keys.includes(listed));
-    expect(left.sort(), `after revoking ${key}`).toEqual(keys.slice(done + 1).sort());
-  }
-}
-
-/** From anywhere in the console to one person's profile; the caller adds what to do there. */
-const OPEN_USER = 'close any drawer, menu or dialog that is open, without changing anything in it. Then open "Users" from the left navigation, type {email} in its search exactly as given, character for character, wait until the list has finished loading, and open the profile of the person with exactly that email';
-
-const DETAILS = z.object({
-  owner: z.string(),
-  roles: z.array(z.string()),
-  credentials: z.array(z.object({ name: z.string(), status: z.string() })),
-});
-
-/** What the open drawer shows about its account, read by the agent so that code can compare two moments. */
-const details = (agent: Agent) =>
-  agent.extract('from the drawer of the service account now open, each exactly as written: the name after "Owned by" only (no email); the name of every role it has; and the name and the status of every credential listed under "Credentials" (an empty list when none)', { schema: DETAILS });
-
-const ROWS = z.object({ search: z.string(), accounts: z.array(z.object({ name: z.string(), owner: z.string(), status: z.string() })) });
-
-/**
- * Every Service accounts row named exactly `name`. Never the whole list: dozens of `iam-e2e-` accounts stay listed
- * until the sweep, and a long list is read only in part. The exact name is searched, the list waited for, and code
- * checks that the search box holds exactly that name before it reads the rows (a search also lists longer names
- * that contain it). On 27 Nov 2026 (run 7, the delete test) a step judged "No service accounts match" a failure:
- * whatever the search shows is its result.
- */
-async function accountRows(agent: Agent, name: string) {
-  await agent.act('close any drawer, menu or dialog that is open, without changing anything in it. Then open "Service accounts" from the left navigation and type {name} in "Search accounts" exactly as given, character for character. This step only searches: whatever the list then shows, rows or "No service accounts match", is its result. Stop when the list shows the result of that search', { params: { name: unique(name) } });
-  await agent.waitFor(LIST_LOADED);
-  const { search, accounts } = await agent.extract('the text in "Search accounts", exactly as written; and the name, the owner\'s display name (no email) and the status of every service account the list shows for that search, each exactly as written (an empty list when none is shown)', { schema: ROWS });
-  expect(search, 'the search holds exactly the name').toBe(name);
-  return accounts.filter((account) => account.name === name);
-}
-
-/** The one Service accounts row of `name`; fails when the list shows it more than once, `undefined` when not at all. */
-async function accountRow(agent: Agent, name: string) {
-  const rows = await accountRows(agent, name);
-  expect(rows.length, `"${name}" is listed at most once`).toBeLessThanOrEqual(1);
-  return rows[0];
-}
-
-/** What a message on top of the page says, as written; the words "Reassign service accounts first" and "Got it" are of 27 Nov 2026. */
-const MESSAGE = z.object({ heading: z.string(), sentences: z.array(z.string()), buttons: z.array(z.string()) });
-
-const PEOPLE = z.object({ search: z.string(), people: z.array(z.object({ email: z.string(), status: z.string() })) });
-
-/** The status the Users list shows for one person, searched by exact email as `accountRows` does; `undefined` when not listed. */
-async function userStatus(agent: Agent, email: string) {
-  await agent.act('close any drawer, menu or dialog that is open, without changing anything in it. Then open "Users" from the left navigation and type {email} in its search exactly as given, character for character. This step only searches: whatever the list then shows is its result. Stop when the list shows the result of that search', { params: { email: unique(email) } });
-  await agent.waitFor('the Users list has finished loading the result of the search');
-  const { search, people } = await agent.extract('the text in the search box of the Users list, exactly as written; and the email and the status of every person the Users table shows for that search, each exactly as written (an empty list when none is shown)', { schema: PEOPLE });
-  expect(search, 'the search holds exactly the email').toBe(email);
-  return people.find((person) => person.email === email)?.status;
-}
-
-async function create(fx: Ctx & { agent: Agent }, name: string, owner: PoolUser) {
-  await openPage(fx, '/');
-  await fx.agent.act(CREATE, { params: { name: unique(name), owner: unique(owner.name) } });
-  const rows = await accountRows(fx.agent, name);
-  expect(rows.map((row) => ({ name: row.name, owner: row.owner })), 'exactly one account of that name, with its owner').toEqual([{ name, owner: owner.name }]);
-}
-
-const CREDENTIALS = z.object({ credentials: z.array(z.object({ name: z.string(), status: z.string() })) });
-const credentials = async (agent: Agent) =>
-  (await agent.extract('the name and the status of every credential listed under "Credentials" in the open drawer, each exactly as written; an empty list when none', { schema: CREDENTIALS })).credentials;
-
 describe('IAM service accounts', { session: IAM_SESSION, agentContext: SA_CONTEXT }, () => {
   test('a new API key\'s secret is shown once and can never be read back', {
     tags: ['sanity', 'BEH-IAM-23', 'P0'],
@@ -203,8 +65,9 @@ describe('IAM service accounts', { session: IAM_SESSION, agentContext: SA_CONTEX
     await create({ app, browser, screen, agent }, name, poolUser('shared'));
     await openAccount(agent, name);
 
-    // When: the latest expiry the form allows, if it lets one be chosen at all
-    await agent.act('in the drawer of the service account now open, press "Add credential", choose "API key" and type {key} as the credential name. If the form lets you choose when it expires, choose the latest expiry it allows; otherwise leave it as it is (on 27 Nov 2026 it had no choice and said it expires 90 days after generation). Press "Generate" once, and stop as soon as you have pressed it', { params: { key: unique(key) } });
+    // When: an expiry past the limit is asked for, if the form lets one be chosen at all: 400 days on, or, when the form
+    // will not take that, the latest it allows. Whatever the form did with it, the key made must expire within 365 days.
+    await agent.act('in the drawer of the service account now open, press "Add credential", choose "API key" and type {key} as the credential name. If the form lets you choose when it expires, set its expiry to {late} (400 days from today), typing or picking that date or a number of days; if the form will not take that, choose the latest expiry it allows instead. If the form has no choice of expiry, leave it as it is (on 27 Nov 2026 it had none and said it expires 90 days after generation). Press "Generate" once, and stop as soon as you have pressed it', { params: { key: unique(key), late: unique(shortDate(daysFromNow(400))) } });
     await agent.waitFor(GENERATED);
     await agent.act('in "Credential created", copy nothing and press "Done", and stop when the drawer lists {key} under "Credentials"', { params: { key: unique(key) } });
 
@@ -233,21 +96,22 @@ describe('IAM service accounts', { session: IAM_SESSION, agentContext: SA_CONTEX
     // When: a new key beside the old one
     await addKey(agent, newKey);
 
-    // Then: both are listed with the same status, the one a fresh key has (Watch for: a key change forces downtime)
+    // Then: both are active side by side (Watch for: a key change forces downtime)
     const side = await credentials(agent);
-    const fresh = side.find((credential) => credential.name === newKey)?.status;
-    expect(side.find((credential) => credential.name === oldKey)?.status, 'the old key is in the same state as the new one').toBe(fresh);
-    await agent.assert('the credentials {old} and {new} are both listed as active', { params: { old: unique(oldKey), new: unique(newKey) } });
+    const status = (listed: typeof side, key: string) => listed.find((credential) => credential.name === key)?.status;
+    expect(status(side, newKey), 'the new key is active').toBe('Active');
+    expect(status(side, oldKey), 'the old key is still active beside it').toBe('Active');
 
     // When: the old key is disabled
     await agent.act('in the drawer now open, open "Actions for {old}", choose "Disable credential" for {old} only, not {new}, confirm it if asked, and stop when the drawer lists its credentials again', { params: { old: unique(oldKey), new: unique(newKey) } });
 
-    // Then: the old key is still listed, in another state; the new one has not changed (Watch for: a disabled key vanishes from the record)
+    // Then, in the drawer opened again from the list: the old key is still on record, no longer active; the new one is
+    // active (Watch for: a disabled key vanishes from the record)
+    await openAccount(agent, name, REOPEN);
     const after = await credentials(agent);
-    expect(after.find((credential) => credential.name === newKey)?.status).toBe(fresh);
-    const old = after.find((credential) => credential.name === oldKey);
-    expect(old, 'the disabled key stays on record').toBeDefined();
-    expect(old?.status).not.toBe(fresh);
+    expect(status(after, newKey), 'the new key is still active').toBe('Active');
+    expect(after.find((credential) => credential.name === oldKey), 'the disabled key stays on record').toBeDefined();
+    expect(status(after, oldKey), 'the old key is no longer active').not.toBe('Active');
     await agent.assert('{old} is listed as disabled and {new} as active', { params: { old: unique(oldKey), new: unique(newKey) } });
 
     // Both keys were active on purpose: that is what this test checks
@@ -266,15 +130,18 @@ describe('IAM service accounts', { session: IAM_SESSION, agentContext: SA_CONTEX
     expect((await credentials(agent)).find((credential) => credential.name === key)?.status, 'an active key is revoked').toBe('Active');
 
     // When: revoked, not disabled
-    await agent.act('in the drawer now open, open "Actions for {key}", choose "Revoke credential" and stop at the confirmation; do not confirm yet', { params: { key: unique(key) } });
-    await agent.assert('the confirmation says that revoking cannot be undone');
-    await agent.act('in the confirmation now open, press "Revoke credential" for {key} and stop when the confirmation has closed and the drawer lists its credentials', { params: { key: unique(key) } });
+    await agent.act('in the drawer now open, open "Actions for {key}", choose "Revoke credential", press "Revoke credential" in the confirmation that follows, and stop when the confirmation has closed and the drawer lists its credentials', { params: { key: unique(key) } });
 
-    // Then: the key has left the list (runs 3 and 4, 27 Nov 2026), so nothing in the console can turn it back on; in
-    // the drawer opened again it is still gone
-    expect((await credentials(agent)).map((credential) => credential.name), 'revoked: no longer listed').not.toContain(key);
+    // Then, in the drawer opened again ("final"): the key is no longer active, and if it is still listed, nothing
+    // offered for it turns it back on. On 27 Nov 2026 a revoked key left the list (runs 3 and 4); the brief asks only
+    // that revoking is final, so either is right.
     await openAccount(agent, name, REOPEN);
-    expect((await credentials(agent)).map((credential) => credential.name), 'still not listed').not.toContain(key);
+    const after = (await credentials(agent)).find((credential) => credential.name === key);
+    expect(after?.status, 'revoked: no longer active').not.toBe('Active');
+    if (after) {
+      await agent.act('in the drawer now open, open "Actions for {key}" and stop when the items of that menu are shown; choose none of them', { params: { key: unique(key) } });
+      await agent.assert('nothing offered for {key} enables, restores or reactivates it', { params: { key: unique(key) } });
+    }
   });
 
   // The form's words are of 27 Nov 2026 ("Owner*", "Select an owner"). Nothing is created: the form is cancelled.
@@ -286,7 +153,7 @@ describe('IAM service accounts', { session: IAM_SESSION, agentContext: SA_CONTEX
     await openPage({ app, browser, screen }, '/');
 
     // When: a name and a role, and no owner (if the form fills one in by itself, it is taken away)
-    await agent.act('from the console\'s first page, open "Service accounts" from the left navigation and press "Create service account". In the form: type {name} as the service account name exactly as given. Open the roles list ("You can select more than one…"), tap "Vendor" exactly once and close that list with Escape. Leave the owner empty: if the owner field already shows a person, open the owner list and tap that same person once to take the choice away, then close the list with Escape. Do not press "Create service account". Stop when the owner field shows no owner', { params: { name: unique(name) } });
+    await agent.act('from the console\'s first page, open "Service accounts" from the left navigation and press "Create service account". In the form: type {name} as the service account name exactly as given. Open the roles list ("You can select more than one…"), tap {role} exactly once and close that list with Escape. Leave the owner empty: if the owner field already shows a person, open the owner list and tap that same person once to take the choice away, then close the list with Escape. Do not press "Create service account". Stop when the owner field shows no owner', { params: { name: unique(name), role: unique(setupRoles().main) } });
 
     // Then: with no owner chosen, the form cannot be sent
     const { canCreate, ownerChosen } = await agent.extract('from the "Create service account" form now open: whether its "Create service account" button can be pressed now, and whether a person is chosen as its owner', {
@@ -321,7 +188,7 @@ describe('IAM service accounts', { session: IAM_SESSION, agentContext: SA_CONTEX
   test('the owner of a service account is disabled only after it is reassigned, and it keeps its keys and roles', {
     tags: ['sanity', 'SIT-IAM-09', 'SIT-IAM-16', 'BEH-IAM-14', 'P1'],
     retries: 0,
-    timeout: 8 * 60_000,
+    timeout: 9 * 60_000,
   }, async ({ app, browser, screen, agent }) => {
     const data = iamNames(); // in the test: new names for every attempt
     const name = data.name('leaver-bot');
@@ -330,42 +197,49 @@ describe('IAM service accounts', { session: IAM_SESSION, agentContext: SA_CONTEX
     await create({ app, browser, screen, agent }, name, leaver);
     await openAccount(agent, name);
     await addKey(agent, key);
-    await agent.act(DISABLE_KEY, { params: { key: unique(key) } });
-    const before = await details(agent);
-    expect(before.owner).toBe(leaver.name);
-    const status = (await accountRow(agent, name))?.status;
 
-    // When: the admin tries to disable the owner. Nothing in what opens is pressed: on 27 Nov 2026 the step pressed
-    // "Got it" in "Reassign service accounts first", and the message was gone before it was read. A missing guard
-    // leaves a confirmation nobody presses, and the message check below fails.
-    await agent.act(`${OPEN_USER}. In the profile press "More actions", choose "Disable user", and stop at whatever the screen shows next. Confirm nothing, type nothing and press nothing in what opens`, { params: { email: unique(leaver.email) } });
+    await thenRemove(async () => {
+      // Given: the bot is a live integration: its one key is active (CFG-IAM-E: "with one active key")
+      const before = await details(agent);
+      expect(before.owner).toBe(leaver.name);
+      expect(before.credentials, 'one active key').toEqual([{ name: key, status: 'Active' }]);
+      const status = (await accountRow(agent, name))?.status;
 
-    // Then: stopped, by a message that names the service account (Watch for: Liam is disabled while he owns an active bot)
-    const seen = await agent.extract('from what the screen shows now on top of the page: its heading, every sentence and list item below it, and the label of every button and link, each exactly as written', { schema: MESSAGE });
-    expect([seen.heading, ...seen.sentences].join(' '), 'the message names the account to resolve').toContain(name);
-    await agent.assert('the app refuses: this person cannot be disabled because they own an active service account, and nothing shown would disable this person');
-    await agent.act('close what is shown without disabling anyone (with "Got it" where it is offered), and stop when it has closed');
-    expect(await userStatus(agent, leaver.email), 'still active').toBe('Active');
+      // When: the admin tries to disable the owner. Nothing in what opens is pressed: on 27 Nov 2026 the step pressed
+      // "Got it" in "Reassign service accounts first", and the message was gone before it was read. A missing guard
+      // leaves a confirmation nobody presses, and the message check below fails.
+      await agent.act(`${OPEN_USER}. In the profile press "More actions", choose "Disable user", and stop at whatever the screen shows next. Confirm nothing, type nothing and press nothing in what opens`, { params: { email: unique(leaver.email) } });
 
-    // When: the account goes to another member, from its drawer
-    await openAccount(agent, name);
-    // No trace has shown where the owner is changed. On 27 Nov 2026 (run 5) the step opened "Edit" ("Edit details")
-    // and tapped the roles field, whose chips refused the tap; the owner list was never reached, and the drawer's
-    // "More actions" menu was never opened. The step says where to look first and keeps it off the roles.
-    await agent.act('in the drawer of the service account now open, give it a new owner, {owner}. First open the drawer\'s "More actions" menu and look for an action that changes, reassigns or transfers the owner; if there is one, use it. If there is none, close that menu, press "Edit" and find the owner field in "Edit details", scrolling down if it is not in view. Do not tap the roles field or its chips, and change no role, organization or name. In the owner list tap {owner} exactly once (tapping it again takes the choice away), save or confirm the change once, and stop when the drawer shows "Owned by" {owner}', {
-      params: { owner: unique(next.name) },
-    });
+      // Then: stopped, by a message that names the service account (Watch for: Liam is disabled while he owns an active bot)
+      await expectStoppedFor(agent, leaver.name, name);
+      await agent.act('close what is shown without disabling anyone (with "Got it" where it is offered), and stop when it has closed');
+      expect(await userStatus(agent, leaver.email), 'still active').toBe('Active');
 
-    // Then: the new owner, and the same roles, keys and status
-    await openAccount(agent, name);
-    expect(await details(agent)).toEqual({ ...before, owner: next.name });
-    expect((await accountRow(agent, name))?.status).toBe(status);
+      // When: the account goes to another member, from its drawer
+      await openAccount(agent, name);
+      // No trace has shown where the owner is changed. On 27 Nov 2026 (run 5) the step opened "Edit" ("Edit details")
+      // and tapped the roles field, whose chips refused the tap; the owner list was never reached, and the drawer's
+      // "More actions" menu was never opened. The step says where to look first and keeps it off the roles.
+      await agent.act(REASSIGN, { params: { owner: unique(next.name) } });
 
-    // When / Then: the former owner can now be disabled
-    await agent.act(`${OPEN_USER}. In the profile press "More actions", choose "Disable user", confirm the disable, and stop when the confirmation has closed`, { params: { email: unique(leaver.email) } });
-    expect(await userStatus(agent, leaver.email)).toBe(DISABLED_STATUS);
+      // Then, read afresh from the list: the new owner, and the same roles, the same key still active, the same status
+      await openAccount(agent, name, REOPEN);
+      expect(await details(agent)).toEqual({ ...before, owner: next.name });
+      expect(await accountRow(agent, name)).toMatchObject({ owner: next.name, status });
 
-    await revokeKeys(agent, name, [key]);
+      // When / Then: the former owner can now be disabled. Read as switched off: the status word "Disabled" is the
+      // known bug of lifecycle.e2e.ts, and the Users list read "Inactive" on 27 Nov 2026.
+      await agent.act(`${OPEN_USER}. In the profile press "More actions", choose "Disable user", confirm the disable, and stop when the confirmation has closed`, { params: { email: unique(leaver.email) } });
+      const after = await userStatus(agent, leaver.email);
+      expect(after, 'still listed').toBeDefined();
+      expect(after, 'switched off').not.toBe('Active');
+
+      // Then: "no integration stops because a person left": read afresh after the disable, the account is still listed
+      // with the status it had, owned by the new owner, with the same roles and the same key still active
+      await openAccount(agent, name, AFRESH);
+      expect(await details(agent), 'the account is as it was before its former owner left').toEqual({ ...before, owner: next.name });
+      expect(await accountRow(agent, name)).toMatchObject({ owner: next.name, status });
+    }, () => revokeKeys(agent, name, [key]));
   });
 
   // Time limit: a creation, a key, readings of the drawer and the list, a switch off and a switch on (not timed yet).

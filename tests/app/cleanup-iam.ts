@@ -1,4 +1,5 @@
 import { expect } from 'e2e';
+import { tenant } from '../../lib/tenant.ts';
 import { sweep } from './cleanup.ts';
 import { type Ctx, ListPage, chooseAction, dialog, openPage, toast } from './ui.ts';
 
@@ -13,7 +14,7 @@ import { type Ctx, ListPage, chooseAction, dialog, openPage, toast } from './ui.
  * row by its exact key and waits for the app's own confirmation.
  *
  * Order: service accounts (before the people who own them), access profiles (with their holders and role
- * references), roles, users. One by one: the bulk delete background job did not run on the deployed backend
+ * references; on the MSP tenant only), roles, users. One by one: the bulk delete background job did not run on the deployed backend
  * (23 Nov 2026).
  */
 export async function sweepIam(fx: Ctx, prefix: string): Promise<void> {
@@ -34,20 +35,24 @@ export async function sweepIam(fx: Ctx, prefix: string): Promise<void> {
     await expect(accounts.row(name)).toHaveCount(0);
   });
 
-  const profiles = list('access-profiles-table', /^ap-name-\d+$/);
-  await sweep('access profiles', profiles, () => openPage(fx, '/access-profiles', 'Access profiles'), prefix, async (name) => {
-    await chooseAction(screen, profiles.row(name), 'delete');
-    const d = dialog(screen, 'delete-profile');
-    await d.root.waitFor();
-    await expect(d.root.getByRole('status', 'Loading')).toHaveCount(0, { timeout: 30_000 });
-    // A profile somebody holds asks what replaces it and for the word; one nobody holds is confirmed directly.
-    if (await d.confirmWord.isVisible()) {
-      await d.root.getByTestId('outcome-remove').check();
-      await d.confirmWord.fill('delete');
-    }
-    await d.confirm();
-    await expect(profiles.row(name)).toHaveCount(0, { timeout: 15_000 });
-  });
+  // Access profiles are the MSP's (lib/tenant.ts): a direct customer's console has no such page, and opening it
+  // sends the browser to Roles (1 Dec 2026).
+  if (tenant() === 'msp') {
+    const profiles = list('access-profiles-table', /^ap-name-\d+$/);
+    await sweep('access profiles', profiles, () => openPage(fx, '/access-profiles', 'Access profiles'), prefix, async (name) => {
+      await chooseAction(screen, profiles.row(name), 'delete');
+      const d = dialog(screen, 'delete-profile');
+      await d.root.waitFor();
+      await expect(d.root.getByRole('status', 'Loading')).toHaveCount(0, { timeout: 30_000 });
+      // A profile somebody holds asks what replaces it and for the word; one nobody holds is confirmed directly.
+      if (await d.confirmWord.isVisible()) {
+        await d.root.getByTestId('outcome-remove').check();
+        await d.confirmWord.fill('delete');
+      }
+      await d.confirm();
+      await expect(profiles.row(name)).toHaveCount(0, { timeout: 15_000 });
+    });
+  }
 
   const roles = list('roles-table', /^role-name-\d+$/);
   await sweep('roles', roles, () => openPage(fx, '/roles', 'Roles'), prefix, async (name) => {

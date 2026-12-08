@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { expect } from 'e2e';
-import { env } from '../../lib/env.ts';
 import { latestCode, mailosaurConfigured } from '../../lib/mailosaur.ts';
+import { tenant, tenantEnv, tenantVar } from '../../lib/tenant.ts';
 import type { Ctx } from './ui.ts';
 
 /**
@@ -12,14 +12,14 @@ import type { Ctx } from './ui.ts';
  * so the session a setup saves opens signed in, in tests and in `e2e explore` alike.
  *
  * A session lives for one run only, and each run (and each module's setup) should not ask for a new OTP, so
- * the login state is also written to `.auth/admin.json`: the next setup applies that first, and a new OTP is
+ * the login state is also written to `.auth/<tenant>-admin.json`: the next setup applies that first, and a new OTP is
  * needed only once it has expired. `.auth/` is gitignored: it holds tokens. Setups run at the same time in
  * separate worker processes, so the file is written atomically and the OTP login happens inside a lock
  * (`adminSignIn`).
  */
 
 /** The admin's display name, as the app shows it ("Invited by", "Disabled by", owner). */
-export const ADMIN_NAME = env('APP_ADMIN_NAME') ?? 'Test User';
+export const ADMIN_NAME = tenantEnv('APP_ADMIN_NAME') ?? 'Test User';
 
 /**
  * The light signed-in session: the admin login only, no test data (made by `admin.setup.e2e.ts`). Smoke tests
@@ -34,9 +34,9 @@ export const ADMIN_SESSION = 'admin';
  * Not at config load, so that `e2e list` and `npm run verify` run without secrets.
  */
 function adminEmail(): string {
-  const email = env('APP_ADMIN_EMAIL');
+  const email = tenantEnv('APP_ADMIN_EMAIL');
   if (!email || !mailosaurConfigured()) {
-    throw new Error('set APP_ADMIN_EMAIL, MAILOSAUR_API_KEY and MAILOSAUR_SERVER_ID for the admin login (see .env.example)');
+    throw new Error(`set ${tenantVar('APP_ADMIN_EMAIL')}, MAILOSAUR_API_KEY and MAILOSAUR_SERVER_ID for the ${tenant()} tenant's admin login (see .env.example)`);
   }
   return email;
 }
@@ -89,14 +89,25 @@ export async function completeWelcome({ screen, browser }: Pick<Ctx, 'browser' |
   await screen.getByRole('textbox', /^Given name/).fill(given);
   await screen.getByRole('textbox', /^Last name/).fill(last);
   await screen.getByRole('button', 'Next').tap();
-  await screen.getByRole('button', 'Skip for now').or(screen.getByRole('button', 'Continue')).first().tap();
-  await expect(browser).not.toHaveURL(/\/welcome/, { timeout: 30_000 });
+  // Then one details page or more: a required user field adds a page of its own (2 Dec 2026). Skip each one.
+  const skip = screen.getByRole('button', 'Skip for now').or(screen.getByRole('button', 'Continue')).first();
+  const heading = screen.getByRole('heading').first();
+  for (let page = 1; /\/welcome/.test(await browser.url()); page++) {
+    if (page > 5) throw new Error('first sign-in: still on /welcome after skipping 5 details pages');
+    await skip.waitFor({ timeout: 30_000 });
+    const before = await heading.textContent();
+    await skip.tap();
+    // Left /welcome, or the next details page (another heading) is shown: never press Skip twice on one page.
+    await expect.poll(async () => !/\/welcome/.test(await browser.url()) || ((await skip.isVisible()) && (await heading.textContent()) !== before),
+      { timeout: 30_000, message: 'first sign-in: after a skip, neither the next details page nor the console' }).toBe(true);
+  }
 }
 
 type Cookie = Awaited<ReturnType<Ctx['browser']['cookies']>>[number];
 interface AuthState { cookies: Cookie[]; local: Record<string, string> }
 
-const ADMIN_AUTH = '.auth/admin.json';
+/** One file per tenant: each tenant has its own admin, and one tenant's tokens mean nothing on the other. */
+const ADMIN_AUTH = `.auth/${tenant()}-admin.json`;
 
 /** The current browser's login: cookies + localStorage. */
 async function captureAuth({ browser }: Pick<Ctx, 'browser'>): Promise<AuthState> {
@@ -112,6 +123,20 @@ async function restoreAuth({ app, browser }: Pick<Ctx, 'app' | 'browser'>, state
     for (const [k, v] of Object.entries(local)) localStorage.setItem(k, v);
     return null;
   }, state.local);
+}
+
+/**
+ * A test person's login kept aside, to be tried again later in this browser after other sign-ins: an ended
+ * session, a revoked reach, a deleted person (BEH-IAM-05). Never the admin's: that one is `adminSignIn`'s.
+ */
+export const keepLogin = captureAuth;
+export type { AuthState };
+
+/** Bring a kept login back into this browser, dropping the one it has, and open the console with it. */
+export async function bringBackLogin(fx: Pick<Ctx, 'app' | 'browser'>, state: AuthState): Promise<void> {
+  await fx.app.clearState();
+  await restoreAuth(fx, state);
+  await fx.app.open('/');
 }
 
 /** Does the login work? A signed-in console shows `main`; otherwise the app sends you to the sign-in page. */
@@ -130,7 +155,7 @@ async function reuseAdminLogin(fx: Ctx): Promise<boolean> {
   return signedIn(fx);
 }
 
-const ADMIN_LOCK = '.auth/admin.lock';
+const ADMIN_LOCK = `.auth/${tenant()}-admin.lock`;
 /** A live lock holder lets go within this: a second look at the saved login + one OTP login, with their timeouts. */
 const LOCK_WAIT_MS = 3 * 60_000;
 

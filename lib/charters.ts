@@ -2,6 +2,7 @@ import { pathToFileURL } from 'node:url';
 import { env } from './env.ts';
 import { moduleFile } from './modules.ts';
 import { freshNames } from './names.ts';
+import { type Tenant, tenant } from './tenant.ts';
 
 /**
  * Charters for exploratory and monkey testing. Charter = one goal for `e2e explore`: one area, one posture, one
@@ -25,6 +26,8 @@ export interface Charter {
   goal: string;
   /** Exploration steps (1–100); when absent, the default from nightly.config. */
   maxSteps?: number;
+  /** The one tenant this charter is for (lib/tenant.ts), when it is about something the other has not (client organizations, access profiles). */
+  tenant?: Tenant;
 }
 
 /** Monkey's target: one create form. Not the forms of existing records — those hold real people's data. */
@@ -32,6 +35,8 @@ export interface MonkeyForm {
   route: string;
   /** How to reach the form, in the screen's labels: 'the "Create role" form'. */
   form: string;
+  /** The one tenant this form is on, as for a charter. */
+  tenant?: Tenant;
 }
 
 /** The default export of `tests/<module>/charters.ts`. */
@@ -77,12 +82,15 @@ export async function moduleCharters(module: string): Promise<ModuleCharters | u
   return file ? ((await import(pathToFileURL(file).href)) as { default: ModuleCharters }).default : undefined;
 }
 
-/** The written charters of these modules (none for a module without charters.ts). */
+/** Whether a charter or monkey form is for the tenant this run tests: one without `tenant` is for every tenant. */
+const forThisTenant = (c: { tenant?: Tenant }) => c.tenant === undefined || c.tenant === tenant();
+
+/** The written charters of these modules for this run's tenant (none for a module without charters.ts). */
 export async function charters(mods: readonly string[]): Promise<PlannedCharter[]> {
   const planned: PlannedCharter[] = [];
   for (const module of mods) {
     const m = await moduleCharters(module);
-    for (const c of m?.charters ?? []) {
+    for (const c of (m?.charters ?? []).filter(forThisTenant)) {
       planned.push({ id: `${module}-${c.id}`, module, kind: 'charter', persona: c.persona, session: m!.session, goal: c.goal + rules(m!.prefix), maxSteps: c.maxSteps });
     }
   }
@@ -115,12 +123,12 @@ export function pick<T>(items: readonly T[], count: number, seed: number): T[] {
   return picked;
 }
 
-/** Monkey: `count` random create forms from the modules, the fuzzer persona on each, `maxSteps` steps. */
+/** Monkey: `count` random create forms of this run's tenant from the modules, the fuzzer persona on each, `maxSteps` steps. */
 export async function monkeyCharters(mods: readonly string[], count: number, seed: number, maxSteps: number): Promise<PlannedCharter[]> {
   const forms: { module: string; m: ModuleCharters; form: MonkeyForm }[] = [];
   for (const module of mods) {
     const m = await moduleCharters(module);
-    for (const form of m?.monkey ?? []) forms.push({ module, m: m!, form });
+    for (const form of (m?.monkey ?? []).filter(forThisTenant)) forms.push({ module, m: m!, form });
   }
   return pick(forms, count, seed).map(({ module, m, form }) => ({
     id: `${module}-monkey-${`${form.route} ${form.form}`.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`,
