@@ -11,6 +11,8 @@ export interface NightlyConfig {
   smoke: { enabled: boolean; maxMinutes: number };
   /** The whole suite in one run; known bugs (knownBug) are counted separately in the report. */
   regression: { enabled: boolean; maxMinutes: number };
+  /** The `alone` tests (lib/suites.ts): after the regression, one at a time; reported with the regression. */
+  alone: { enabled: boolean; maxMinutes: number };
   /**
    * The night's exploration budget — more modules must not make the night longer, so the counts are fixed here:
    * every night `charters` written charters (from all modules, rotating by seed) + `monkey.count` monkey.

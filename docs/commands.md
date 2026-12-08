@@ -128,6 +128,8 @@ npm run nightly                                          # smoke → regression 
 npm run nightly -- --headed                              # with the browser visible
 systemd-inhibit --what=idle:sleep npm run nightly        # keep the laptop awake while it runs
 NIGHTLY_FAIL_ON=never npm run nightly                    # exit 0 even on a RED verdict
+npm run regression:all                                   # both tenants: smoke → regression → alone, one report,
+                                                         #   no exploration and no stage time limits (every test runs)
 ```
 
 ## 7. Looking at results

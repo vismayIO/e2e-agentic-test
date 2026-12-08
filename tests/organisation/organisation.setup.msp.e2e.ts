@@ -5,14 +5,17 @@ import { test } from '@e2e-dev/web';
 import { namesShown } from '../app/agent.ts';
 import { adminSignIn, rememberAdmin } from '../app/auth.ts';
 import { openPage, pageLoaded } from '../app/ui.ts';
-import { DATA_FILE, ORGANISATION_CONTEXT, ORGANISATION_SESSION, createFromEssentials, organisationNames, type SharedClient } from './organisation.ts';
+import { DATA_FILE, ORGANISATION_CONTEXT, ORGANISATION_SESSION, type SharedClient, organisationNames } from './organisation.ts';
+import { createFromEssentials } from '../app/organizations.ts';
 
 /**
- * Organisation setup, once per run:
+ * Organisation setup on the MSP tenant, once per run. It makes a client organization, which only an MSP holds, so
+ * its session is used by the MSP's tests only; the tests of every tenant and the direct customer's run on the kit's
+ * light `admin` session.
  *   1. admin login (the kit): the saved login if it works, otherwise one OTP
  *   2. removal of old `organisation-e2e-` data: none yet, it waits for tests/app/cleanup-organisation.ts (`sweepOrganisation`)
  *   3. one client organization shared by the tests that read or edit it, made from Essentials alone
- *   4. session save: every organisation test reuses it
+ *   4. session save: every MSP organisation test reuses it
  *
  * Names are made in this file's scope: a retry imports the file again and makes a new client.
  */

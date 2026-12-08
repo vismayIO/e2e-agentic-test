@@ -1,5 +1,7 @@
 import type { ClauseCover, ClauseMap } from '../../lib/brief.ts';
 import { CLAUSES as ACCESS } from './clauses-access.ts';
+import { CLAUSES as CLIENTS } from './clauses-clients.ts';
+import { CLAUSES as FIELDS } from './clauses-fields.ts';
 import { CLAUSES as LIFECYCLE } from './clauses-lifecycle.ts';
 import { CLAUSES as PROVISIONING } from './clauses-provisioning.ts';
 import { CLAUSES as SERVICE_ACCOUNTS } from './clauses-service-accounts.ts';
@@ -25,8 +27,9 @@ export const TENANT_OF: Readonly<Record<string, Tenant>> = {
  * Keep each reason concrete: what is missing (data, permission, infrastructure) — not "hard to test".
  */
 export const GAPS: Readonly<Record<string, string>> = {
-  // Directory / IdP driven: needs an IdP or AD that the test can drive (SCIM push, LDAP run, JIT on SSO).
-  'SIT-IAM-03': 'needs a client organization with its own SSO connection (JIT) and an IdP the test can drive',
+  // Directory / IdP driven: needs an IdP or AD that the test can drive (SCIM push, LDAP run, JIT on SSO). SIT-IAM-03,
+  // SIT-IAM-06 and BEH-IAM-02 are tested in part on a client of the test's own: their reasons are per clause
+  // (clauses-clients.ts).
   'SIT-IAM-04': 'needs an IdP that pushes SCIM deactivations on demand',
   'SIT-IAM-05': 'needs an Active Directory + collector the test can change',
   'BEH-IAM-07': 'directory-driven disable + 30-day auto-delete need an IdP push and time to pass',
@@ -38,57 +41,33 @@ export const GAPS: Readonly<Record<string, string>> = {
   'EX-IAM-14.1': 'only the single-disable guard is automated; the SCIM/LDAP-blocked disable needs a directory',
   'EX-IAM-14.2': 'needs a SCIM-owned owner and an IdP deactivation',
 
-  // SSO-only: turning it on would lock every email-code user (and the next run's OTP login) out of the shared tenant.
-  'SIT-IAM-06': 'needs an organisation of its own where Require SSO can be turned on without locking out other users',
-  'BEH-IAM-03': 'needs an organisation of its own where Require SSO can be turned on without locking out other users',
+  // SSO-only: Require SSO needs a live SSO connection (organisation brief BEH-IEI-04), so an IdP.
+  'BEH-IAM-03': 'needs Require SSO on, which never goes on without a live SSO connection (organisation brief BEH-IEI-04), so an identity provider whose connection test passes; the emergency sign-in itself, with SSO not required, is tried by SIT-IAM-06\'s tests (emergency.msp.e2e.ts)',
 
-  // MSP reach: client org "acme" exists. A pool user given a custom role over the MSP owner organisation only, with
-  // a grant that ends tomorrow, stands in for an admin with partial reach (access.e2e.ts, 'reach-admin'). What is
-  // left needs a member of a client organisation who signs in, or more admins limited to other organisations.
-  'SIT-IAM-02': 'partly: profile → team/member is automated; per-client reach is checked in part by "an admin who reaches one organisation sees and is offered only the access profiles inside it" (one admin limited to the MSP owner organisation); other reach combinations need more such admins',
-  'BEH-IAM-02': 'needs a member of client organisation acme who signs in through acme\'s sign-in link (not seen in any trace), to prove a sign-in never opens another organisation',
-  'BEH-IAM-16': 'partly: "invisible, not refused" is checked by "an admin who reaches one organisation sees and is offered only the access profiles inside it"; "every assignment carries its organisation" needs a screen or export that shows an assignment\'s organisation',
-  'BEH-IAM-18': 'partly: checked by "an admin who reaches one organisation sees and is offered only the access profiles inside it" for one admin limited to the MSP owner organisation and one profile naming acme; more reach combinations need more such admins',
-  'EX-IAM-02.1': 'needs a second admin who reaches client org acme only through an access profile, signed in',
-  'EX-IAM-05.1': 'needs a person signed in, reaching a client through an access profile, while an admin takes that reach away: two people signed in at once, and a test drives one browser',
-  'EX-IAM-18.1': 'partly: checked by "an admin who reaches one organisation sees and is offered only the access profiles inside it" for one admin limited to the MSP owner organisation and one profile naming acme; more reach combinations need more such admins',
+  // MSP reach: the tests make their own client organisations (clients.ts); a pool user given a custom role over the
+  // MSP owner organisation and one such client, with a grant that ends tomorrow, stands in for an admin with partial
+  // reach (access.msp.e2e.ts, 'reach-admin').
+  'BEH-IAM-16': 'partly: "invisible, not refused" is automated (access.msp.e2e.ts, client.msp.e2e.ts); "every assignment carries its organisation" needs an API or export that shows an assignment\'s organisation: no screen seen shows it (clauses-access.ts)',
+  'EX-IAM-05.1': 'the When is the Engineering profile expiring while the engineer is working: an access-profile row\'s end date passing during a session, and the earliest end date the form takes is tomorrow ("Ends … 23:59"), so a day must pass inside the run; a client leaving the view of a person whose only way in is revoked, inside the session they are signed in to, is checked by BEH-IAM-05\'s "a person whose last way into a client an admin revokes no longer sees it, inside the session they already have" (sessions.msp.e2e.ts), which keep no second client ("Acme stays")',
 
-  // Custom fields: "Create attribute" is disabled for the test admin (user_attribute.manage), so no tests exist yet.
-  'SIT-IAM-13': 'needs an admin allowed to create attributes (user_attribute.manage): Create attribute is disabled for the test admin; fields pushed to clients also need a member of client organisation acme to see them',
-  'BEH-IAM-27': 'needs an admin allowed to create attributes (user_attribute.manage): Create attribute is disabled for the test admin',
-  'BEH-IAM-28': 'needs an admin allowed to create attributes (Create attribute is disabled for the test admin) and a member of client organisation acme to see a pushed field',
-  'EX-IAM-27.1': 'needs an admin allowed to create attributes (user_attribute.manage): Create attribute is disabled for the test admin',
+  // Custom fields: "Create attribute" is disabled for the suite's admin (user_attribute.manage); custom-fields*.e2e.ts
+  // give that permission to a test person until tomorrow, and on the MSP work with clients of their own, or (`alone`)
+  // with fields for all clients that are deleted again within minutes.
+  'SIT-IAM-13': 'partly: fields for clients of the test\'s own and for all clients are automated (custom-fields.msp.e2e.ts); not checked: the directory path (an LDAP run, an IdP\'s SCIM mapping), which needs an LDAP connection and an identity provider the test can drive',
 
-  // Tenant Owner: the guards are not automated. The block messages were never observed (no owner account to
-  // look at), and the only way to exercise them is on the tenant's real Tenant Owner — a broken guard would
-  // disable or rename that person. Automate with a dedicated test tenant whose owner is disposable.
-  'BEH-IAM-13': 'Tenant Owner guards (disable, delete, bulk, import) need a tenant whose Tenant Owner is a disposable test account',
-  'EX-IAM-13.1': 'needs a tenant whose Tenant Owner is a disposable test account (bulk action including the owner)',
-
-  // Not observable from the console UI.
-  'BEH-IAM-04': 'needs a Tier 3 action (one that asks for a fresh email code): none was found on the IAM pages; deleting asks for the typed word, Tier 2',
-  'EX-IAM-04.1': 'needs a Tier 3 action (one that asks for a fresh email code): none was found on the IAM pages',
-  'BEH-IAM-24': 'needs the audit log: the console shows no audit events',
+  // Audit and signals.
+  'BEH-IAM-24': 'partly: a role given, a role changed, a person\'s details and an allowed domain changed (both tenants), a bulk assignment, an import, two admins\' saves in turn and two overlapping saves by one admin are read in the audit log (audit*.e2e.ts, client.msp.e2e.ts); two different admins whose saves overlap need two people signed in at once; "if the event cannot be written, the change does not happen" needs the audit service made unavailable (EX-IAM-24.1)',
   'EX-IAM-24.1': 'needs the audit service to be made unavailable',
-  'BEH-IAM-25': 'needs a view of the signals other modules receive, and a reader for notice emails (lib/mailosaur.ts reads only sign-in codes)',
-  'SIT-IAM-15': 'partly: who-disabled and who gave an assignment and when are automated; role holders is a known bug; audit history by date is not in the UI',
+  'BEH-IAM-25': 'partly: an emergency sign-in reaching a person (the organisation\'s other listed admin, by email) is automated on both tenants (emergency.msp.e2e.ts, emergency.direct.e2e.ts); the rest needs other modules, a directory or answers from the brief\'s author (coverage.ts, OWN)',
 
   // Partly automated situations: the rest of the story needs time, directories or other modules.
-  'SIT-IAM-01': 'partly: Tenant Owner guards need a disposable Tenant Owner, and invitation expiry needs time to pass',
-  'SIT-IAM-07': 'partly: the disable\'s confirm, enable and delete are automated; the "Disabled by admin" row and the bulk delete are known bugs; reassignment of open work belongs to Tickets/Approvals',
   'SIT-IAM-08': 'partly: expiry indicators; access ending on the date needs time to pass',
-  'SIT-IAM-09': 'partly: owner guard, reassignment, disabling after reassignment, and rotation; keys working needs a call to the platform API with a generated key; directory-blocked disables need SCIM or LDAP; ownership in another organisation needs a member of client organisation acme who could be offered as owner',
-  'SIT-IAM-10': 'partly: counts, the results file, re-upload, name joining, the sample CSV and profiles added are automated; the role column and team gate need a second admin with limited permissions, and the rest needs time to pass and Organization Management',
-  'EX-IAM-10.1': 'partly: no role column is automated; a disabled person updated and still disabled is a known bug; the role column for an admin without the permission needs a second, limited admin',
-  'SIT-IAM-11': 'partly: access-profile edits (acme added and removed), a role\'s permission change, the counts before a role is deleted ("deleting a role shows how many people and service accounts it reaches") and one admin limited to the MSP owner organisation are automated; a role\'s holders and replacing a held role on delete are known bugs; other reach combinations need more admins limited to other organisations',
-  'SIT-IAM-14': 'partly: ending sessions; IdP password reset is outside the platform',
-  'SIT-IAM-16': 'partly: service-account reassignment; Tenant Owner guards need a disposable owner, and ownership transfer is a Tenant Management flow',
-  'BEH-IAM-15': 'partly: expiring indicators and Invited rows; access ending on its date needs time to pass',
+  'SIT-IAM-09': 'partly: owner guard (console, import row, offboarding of the owner\'s client), reassignment (also in a client organisation of the test\'s own, where ownership does not move to another organisation), disabling after reassignment, and rotation; keys working needs a call to the platform API with a generated key; directory-blocked disables need SCIM or LDAP',
+  'SIT-IAM-10': 'partly: every step is automated (provisioning*.e2e.ts, tenant-owner.e2e.ts); the disabled person\'s import is a known bug on the MSP tenant (clauses-provisioning.ts)',
+  'SIT-IAM-11': 'partly: every step is automated (access*.e2e.ts, client.msp.e2e.ts); not checked: a scope over tickets (the Tickets module\'s permissions), two saves at the same moment (two browsers), and which session the "Beta sessions ended" of step 3 ends (an open question for the brief\'s author; the client leaving the view inside the session is checked); a role\'s holders and replacing a held role on delete are known bugs on the MSP tenant (clauses-access.ts)',
+  'SIT-IAM-14': 'partly: sessions ended by the person, by an admin and by a disable (each tried again in the browser that held it, the one that worked in a client included), the notice to the person, a new sign-in after the sessions ended, the enable, and the fresh code of a Tier 3 action are automated (sessions*.e2e.ts, lifecycle.msp.e2e.ts); not checked: that no session of his exists in a client organisation (no screen shows a session\'s organisation: an API would), and the IdP sign-in and password reset (an identity provider the test can drive)',
   'EX-IAM-15.1': 'needs an assignment whose end date has already passed',
-  'BEH-IAM-17': 'partly: a person with no assignment finding no way to invite people is automated; "no assignment ever narrows another" needs a team the test may add a pool user to',
-  'EX-IAM-17.1': 'needs a person holding one role both directly and through a team: a team the test may add a pool user to (the suite creates no teams, and IAM_TEAM names a real team)',
   'EX-IAM-07.2': 'needs months to pass (an admin-disabled person stays disabled) and 30 days after an account end date',
-  'EX-IAM-19.1': 'needs a client organisation onboarded during the run (Organization Management); only BEH-IAM-19\'s "and says so" is checked, by "a profile over \"All organisations\" says it includes organisations onboarded later"',
 };
 
 /**
@@ -100,21 +79,74 @@ export const GAPS: Readonly<Record<string, string>> = {
  * file. Entries that belong to no area go in `OWN`. A clause mapped in two places is an error, not a choice:
  * the merge throws, naming the item, the clause and both files, and `npm test` fails.
  */
+/** audit.msp.e2e.ts: SIT-IAM-15 in a client of the test's own. */
+const AUDITOR = 'an auditor is invited into a client with a role that only views people and access, and an account end date 30 days out';
+const HOLDERS = 'a role\'s holders, given it directly and through a team, are all listed on the role, and each person\'s Roles tab says how they hold it';
+const HISTORY = 'a role given and then revoked in a client are each in its audit log once, with who, whom and when';
+const SERVING = 'the MSP people who can act in a client are on its serving operators view, none missing, and not in its user list';
+
+/** BEH-IAM-17: no-assignment.e2e.ts, access.msp.e2e.ts and access.direct.e2e.ts. */
+const NO_ASSIGNMENT = 'a person with no assignment finds no way to invite people, or to create roles, service accounts or access profiles';
+const ADDS_UP_MSP = 'a second access profile with a narrower role takes nothing away from what the first one gives';
+const ADDS_UP_DIRECT = 'a second role that is narrower takes nothing away from what the first one gives';
+const TWO_ROUTES = 'revoking a person\'s direct row of a role they also hold through a team tells the admin the role remains through the team, and the person keeps their access';
+/** BEH-IAM-24: audit.direct.e2e.ts, audit.msp.e2e.ts (audit-log.ts) and client.msp.e2e.ts. */
+const AUDIT_CHANGE_DIRECT = 'a role given and a role changed each write one audit entry naming who did it, with the before and the after';
+const AUDIT_CHANGE_MSP = 'a role given and a role changed in a client each write one audit entry naming who did it, with the before and the after';
+const AUDIT_BULK_DIRECT = 'a role given to two people together writes one audit entry with the count';
+const AUDIT_BULK_MSP = 'a role given to two people of a client together writes one audit entry with the count';
+const AUDIT_IMPORT_DIRECT = 'an import of three people writes one audit entry per row, all under the import\'s job';
+const AUDIT_IMPORT_MSP = 'an import of three people into a client writes one audit entry per row, all under the import\'s job';
+const AUDIT_OVERLAP_DIRECT = 'two saves of the same role that overlap: the last save wins whole, and both saves are audited';
+const AUDIT_OVERLAP_MSP = 'two saves of the same role in a client that overlap: the last save wins whole, and both saves are audited';
+const AUDIT_TWO_SAVES = 'two admins who save the same role in turn: the last save wins whole, and both saves are audited';
+const CLIENT_ROLE_EDIT = 'an MSP admin and a client\'s own admin edit one client role in turn: the last save wins, and both edits are audited';
+const AUDIT_DETAILS_DIRECT = 'a person\'s details changed twice and an allowed domain added and removed each write one audit entry naming who did it, with the before and the after';
+const AUDIT_DETAILS_MSP = 'a person\'s details changed twice and an allowed domain added and removed in a client each write one audit entry naming who did it, with the before and the after';
+/** BEH-IAM-25: emergency.msp.e2e.ts and emergency.direct.e2e.ts. */
+const EMERGENCY_ALERT = 'each listed member signs in through the emergency sign-in with a code and enters the client, each use is audited, and the client\'s other admin is alerted';
+const EMERGENCY_ALERT_DIRECT = 'a listed member signs in through the emergency sign-in with a code, the use is audited, and the organization\'s other listed admin is alerted';
+
 const OWN: ClauseMap = {
   'BEH-IAM-17': {
-    'Access only adds up: no assignment ever narrows another, and a person with no assignment can do only what everyone in the organisation can.': { gap: '"a person with no assignment can do only what everyone in the organisation can" is checked, for inviting people, by "a person with no assignment finds no way to invite people"; "no assignment ever narrows another" needs a person holding one role both directly and through a team: a team the test may add a pool user to (the suite creates no teams, and IAM_TEAM names a real team)' },
+    'Access only adds up: no assignment ever narrows another, and a person with no assignment can do only what everyone in the organisation can.': {
+      tests: [NO_ASSIGNMENT, ADDS_UP_MSP, ADDS_UP_DIRECT, TWO_ROUTES],
+      gap: 'what everyone in the organisation may do is not listed by the brief; "a person with no assignment can do only what everyone can" is checked for what the brief says needs a permission: inviting people (SIT-IAM-01) and building roles, service accounts and (MSP) access profiles ("An admin with the permission to …"), each page opened by its address whether or not the navigation offers it',
+    },
   },
-  // SIT-IAM-15 has no file of its own: its story spans roles (access), the account end date (lifecycle) and the audit.
+  'BEH-IAM-24': {
+    'Every change to identity, access or sign-in writes an audit event naming who or what made it, with before and after; an import writes one event per row grouped by its job, a bulk assignment one event with a count; when two admins save the same record, the last save wins, nothing is left half-changed, and both saves are audited; if the event cannot be written, the change does not happen.': {
+      tests: [AUDIT_CHANGE_DIRECT, AUDIT_CHANGE_MSP, AUDIT_DETAILS_DIRECT, AUDIT_DETAILS_MSP, AUDIT_BULK_DIRECT, AUDIT_BULK_MSP, AUDIT_IMPORT_DIRECT, AUDIT_IMPORT_MSP, AUDIT_TWO_SAVES, CLIENT_ROLE_EDIT, AUDIT_OVERLAP_DIRECT, AUDIT_OVERLAP_MSP],
+      gap: '"every change to identity, access or sign-in" is read for access (a role given and changed), identity (a person\'s phone number set, then changed) and sign-in (an allowed domain added, then removed) on both tenants, each with its before and after, the bulk assignment\'s and each import row\'s included; "the last save wins, nothing is left half-changed, and both saves are audited" is read on saves that each change a role\'s name and description, by two admins in turn and, overlapping (an edit opened before another save and saved after it), by the admin in two tabs, on both tenants. Not checked: two different admins whose saves overlap need two people signed in at once, and this runner\'s tabs (browser.newTab) share one browser context, its cookies and storage, so one sign-in holds for every tab; "if the event cannot be written, the change does not happen" needs the audit service made unavailable (EX-IAM-24.1)',
+    },
+  },
+  'BEH-IAM-25': {
+    'Nothing automatic happens silently: every lifecycle change reaches the other modules as a signal that IAM never acts on for them, and a change nobody clicked (an ownership switch, a refused attempt on the Tenant Owner, a directory disable blocked by a service-account owner, an emergency sign-in) reaches a person, not only the log.': {
+      tests: [EMERGENCY_ALERT, EMERGENCY_ALERT_DIRECT],
+      gap: 'an emergency sign-in reaching a person is read, on both tenants, as an email to the organisation\'s other listed admin (open question for the brief\'s author: the brief says only "Acme\'s admins are alerted", not how, nor which admins). Not checked: the signals to the other modules need those modules (Tickets, Approvals …) to observe what they receive; a directory disable blocked by a service-account owner needs an IdP or an Active Directory the test can drive; a refused attempt on the Tenant Owner that nobody clicked is the IdP\'s removal of the owner (SIT-IAM-04 step 5: "It is refused, the refusal is audited, and an admin is told"), which needs an IdP that pushes a SCIM removal on demand (the console\'s own attempts are clicked by the admin, who is told on the spot: tenant-owner.e2e.ts); an ownership switch is the Tenant Owner\'s transfer in Tenant Management (another module), and which switch "nobody clicked" is, is an open question for the brief\'s author',
+    },
+  },
+  // SIT-IAM-15 is told at a client of the MSP (CFG-IAM-E): audit.msp.e2e.ts, in clients of the test's own; Daniel's
+  // record is in clauses-lifecycle.ts.
   'SIT-IAM-15': {
-    "Acme Healthcare's annual HIPAA audit starts. Marcus invites the auditor with a role that can view people and access but change nothing, and an account end date 30 days out.": { gap: 'an account end date itself is checked by "an account given an end date of tomorrow shows that it is expiring"; inviting with a view-only role needs a role on this tenant that can view people and access and change nothing, and the end date 30 days out needs that time to pass' },
-    "The auditor asks who can open patient records today. Marcus opens the role that carries that permission and its list of holders, and each person's Roles tab, which shows whether a role is held directly or through a team.": { gap: 'a role\'s list of holders is what "a role\'s holders are shown read-only on the role" checks, and that test is a known bug, so it does not establish this; each person\'s Roles tab is not used in the MSP organisation, where people hold access profiles: there, held directly or through a team is shown on a person\'s Access profiles tab, checked by "a team\'s access profile shows read-only on a member\'s Access profiles tab"' },
-    'The auditor asks who had access on 1 July. That answer comes from the audit history of assignments (Audit).': { gap: 'the audit history of assignments is not shown in the console' },
-    'The auditor asks which MSP people can act in Acme. Marcus finds them on the organisation\'s serving operators view, not in his user list (OM).': { gap: 'the serving operators view belongs to Organization Management, not to the IAM pages' },
+    "Acme Healthcare's annual HIPAA audit starts. Marcus invites the auditor with a role that can view people and access but change nothing, and an account end date 30 days out.": { test: AUDITOR },
+    "The auditor asks who can open patient records today. Marcus opens the role that carries that permission and its list of holders, and each person's Roles tab, which shows whether a role is held directly or through a team.": { test: HOLDERS },
+    'The auditor asks who had access on 1 July. That answer comes from the audit history of assignments (Audit).': {
+      test: HISTORY,
+      gap: '"on 1 July": the calendar day 1 July cannot be reproduced in a run (a change made on that day needs time to pass); the test\'s own day stands for it, and code reads from each entry\'s time that the grant and the revoke fall within the test, on that day, the grant first',
+    },
+    'The auditor asks which MSP people can act in Acme. Marcus finds them on the organisation\'s serving operators view, not in his user list (OM).': { test: SERVING },
     "On day 31 the auditor's account disables itself, and 30 days later it is deleted.": { gap: 'needs 31 days, then 30 more, to pass' },
-    'every question has one place that answers it, and no person with access is missing from the answer.': { gap: 'needs the audit history in the console (for the 1 July question) and the serving operators view of Organization Management (for the MSP people), and a role\'s list of holders that passes "a role\'s holders are shown read-only on the role", now a known bug' },
-    "a role's holder list misses someone": { gap: 'needs a role\'s list of holders that shows people holding it through a team as well as directly: "a role\'s holders are shown read-only on the role" is a known bug, and a holder through a team needs an existing team (IAM_TEAM) the test may give the role to' },
-    'an assignment lacks who gave it and when': { test: 'an assignment shows who gave it and when' },
-    'a past change cannot be found in the audit history': { gap: 'the audit history is not shown in the console' },
+    'every question has one place that answers it, and no person with access is missing from the answer.': {
+      tests: [HOLDERS, HISTORY, SERVING],
+      gap: 'the calendar day 1 July cannot be reproduced; the test\'s own day stands for it',
+    },
+    "a role's holder list misses someone": { test: HOLDERS },
+    'an assignment lacks who gave it and when': { tests: ['an assignment shows who gave it and when', HISTORY] },
+    'a past change cannot be found in the audit history': {
+      test: HISTORY,
+      gap: 'a change older than the run needs time beyond a night to pass; a change made minutes earlier in the same test, found in the client\'s whole audit log, stands for it',
+    },
     "the auditor's account outlives its date": { gap: 'needs an account end date to pass' },
   },
 };
@@ -142,6 +174,8 @@ export const CLAUSES: ClauseMap = mergeClauses({
   'clauses-provisioning.ts': PROVISIONING,
   'clauses-lifecycle.ts': LIFECYCLE,
   'clauses-access.ts': ACCESS,
+  'clauses-clients.ts': CLIENTS,
+  'clauses-fields.ts': FIELDS,
   'clauses-service-accounts.ts': SERVICE_ACCOUNTS,
   'coverage.ts': OWN,
 });

@@ -109,7 +109,10 @@ docs/
 | `admin.setup.e2e.ts` | The light `admin` session: login only, no test data. Smoke tests and exploration run on it. |
 | `smoke.e2e.ts` | The console's own smoke: the sign-in page, and signed-in navigation. |
 | `ui.ts` | UI kit: `openPage`, `pageLoaded`, `toast`, `Dialog`, a row's "⋯" menu, `ListPage` (search + rows), dates. Locators use the app's test ids. |
-| `cleanup.ts` | `sweep()`: removes old data with the module's prefix one by one (nothing younger than 3 hours — it may belong to a run in progress). |
+| `cleanup.ts` | `sweep()`: removes old data with the module's prefix one by one (nothing younger than 3 hours — it may belong to a run in progress). `thenRemove()`: a check, then always the removal of the test's own records. |
+| `organizations.ts` | Agent-only steps shared by IAM and Organisation: create, search and open a client organization, the organization switcher (`switchTo`, `inOrganization`), the security policy, `INVITE`, a client's audit log. |
+| `access.ts` | Agent-only instructions shared by IAM and Organisation: `LEAVE`, roles (`CREATE_ROLE`, `CREATE_FULL_ROLE`, `GIVE_ROLE`), access profiles and holders, the switcher, `clientLink`. |
+| `sign-in.ts` | Agent-only sign-in of another person, shared by IAM and Organisation: by emailed code, through a client's link, and `expectNotSignedIn`. |
 | `agent.ts` | For agent-only modules, no locators: `namesShown()` — the agent reads a list, code compares. |
 | `cleanup-iam.ts` | `sweepIam()`: IAM's old test data, list by list, in code with the console's test ids. One such file per module: cleanup is not left to the agent. |
 
@@ -157,14 +160,27 @@ A new module is a `tests/<module>/` folder, with no change to the shared code: [
 
 ### IAM (`tests/iam/`)
 
-Brief: [docs/iam/acceptance-brief.md](docs/iam/acceptance-brief.md). The setup removes the `iam-e2e-` data of runs that have already finished (if something cannot be removed, the setup fails), then creates a pool of 8 disposable users (each one's first sign-in uses a Mailosaur code) so that the disable / delete / sessions tests never touch real people. The holders and owners used in tests are always pool users.
+Brief: [docs/iam/acceptance-brief.md](docs/iam/acceptance-brief.md). The setup removes the `iam-e2e-` data of runs that have already finished (if something cannot be removed, the setup fails), then creates a pool of disposable users (each one's first sign-in uses a Mailosaur code), so that the disable, delete and sessions tests never touch real people. Teams, roles, access profiles, user fields and client organizations a test needs are made by the test itself. The suite's admin account (`APP_ADMIN_EMAIL_<TENANT>`) is only used to sign in and is never changed.
 
-Optional env — without them only those tests are skipped:
+Optional env, per tenant (`_MSP` / `_DIRECT`). Without them, only those tests are skipped, with the variable's name as the reason:
 
 | Variable | For which test |
 |---|---|
-| `IAM_SCIM_USER_EMAIL` | A directory-managed (SCIM / LDAP) person in the tenant: the warning shown when moving the source of truth to Manual (the test reads the warning and cancels) |
-| `IAM_TEAM` + `IAM_TEAM_MEMBER_EMAIL` | An existing team and one of its members: the team's profile shows on the member |
+| `IAM_SCIM_USER_EMAIL_MSP`, `IAM_SCIM_USER_EMAIL_DIRECT` | A directory-managed (SCIM / LDAP) person of that tenant: the warning shown when moving the source of truth to Manual (the test reads the warning and cancels) |
+| `IAM_ALLOWED_DOMAIN_MSP`, `IAM_ALLOWED_DOMAIN_DIRECT` | Set only if that tenant keeps an allowed domain of its own (My Organization). The tests that need a domain add one of their own; while this is set, the test for an organization "with no allowed domains" is skipped |
+| `IAM_TENANT_OWNER_EMAIL_MSP`, `IAM_TENANT_OWNER_EMAIL_DIRECT` | The tenant's Tenant Owner: the owner guards (disable, delete, end date, bulk, CSV) are tried on them and must be refused. Never the suite's admin account: if it is the same, those tests stop with an error |
+
+### Organisation (`tests/organisation/`)
+
+Brief: [docs/organisation/acceptance-brief.md](docs/organisation/acceptance-brief.md). Tests make their own client organizations (`organisation-e2e-…`, MSP tenant) and may offboard them. acme is never changed.
+
+| Variable | For which test |
+|---|---|
+| `ORGANISATION_PORTAL_HOST_DIRECT` | The default address the direct tenant's portal should have, as in "lighthouse.motadata.com" |
+
+### Tests that run alone (`alone` tag)
+
+Some tests change what the whole tenant sees for a while: a required field or attribute for all clients (acme included, for a few minutes), the direct organization's own sign-in setup, the sign-in rate limit. They are tagged `alone`. Every suite leaves them out, and `npm run alone` (and the nightly, after the regression) runs them one at a time, with nothing else on the tenant.
 
 ## Adding a module with Claude Code: `/add-module`
 

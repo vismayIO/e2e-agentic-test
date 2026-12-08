@@ -4,6 +4,7 @@
  *   node scripts/nightly.ts               # every tenant, one after the other: smoke → regression (+ known bugs)
  *                                         #   → explore + monkey → that tenant's report → notify; then the overview
  *   node scripts/nightly.ts -- --headed   # flags after `--` go to every stage's e2e (as in scripts/suite.ts)
+ *   npm run regression:all                # both tenants, smoke → regression → alone, no exploration, no time limits
  *
  * Tenants (lib/tenant.ts): msp and direct, each its own deployment and admin. Both are required: a night that tested
  * one of them is not reported as a night. A tenant whose smoke fails runs nothing else, and the next tenant still
@@ -67,6 +68,8 @@ async function plan(seed: number): Promise<PlannedCharter[]> {
 
 /** The three stages on the tenant in APP_TENANT, under `raw`. `seed` picks the charters (undefined: no exploration). */
 async function runStages(raw: string, seed: number | undefined): Promise<StageRuns> {
+  /** A stage's time limit, unless NIGHTLY_TIME_LIMITS=off (a run that must finish every test, such as one being timed). */
+  const limit = (minutes: number) => (env('NIGHTLY_TIME_LIMITS') === 'off' ? [] : ['--max-duration', String(minutes * 60_000)]);
   // Charters first: catch an error in a charters.ts here, not after two stages have run
   const planned = seed === undefined ? [] : await plan(seed);
   rmSync(raw, { recursive: true, force: true });
@@ -90,7 +93,7 @@ async function runStages(raw: string, seed: number | undefined): Promise<StageRu
   // 1) Smoke — gate
   if (config.smoke.enabled) {
     const outputDir = join(raw, 'smoke');
-    const code = await stage({ kind: 'smoke', id: 'smoke', label: 'Smoke tests', outputDir }, [...runArgs('smoke'), '--output', outputDir, '--max-duration', String(config.smoke.maxMinutes * 60_000)]);
+    const code = await stage({ kind: 'smoke', id: 'smoke', label: 'Smoke tests', outputDir }, [...runArgs('smoke'), '--output', outputDir, ...limit(config.smoke.maxMinutes)]);
     if (code !== 0) stopped ??= `smoke did not pass (exit ${code ?? 'signal'})`;
   }
 
@@ -99,7 +102,15 @@ async function runStages(raw: string, seed: number | undefined): Promise<StageRu
     const outputDir = join(raw, 'regression');
     const p: Stage = { kind: 'regression', id: 'regression', label: 'Regression tests', outputDir };
     if (stopped) skip(p);
-    else await stage(p, [...runArgs('regression'), '--output', outputDir, '--max-duration', String(config.regression.maxMinutes * 60_000)]);
+    else await stage(p, [...runArgs('regression'), '--output', outputDir, ...limit(config.regression.maxMinutes)]);
+  }
+
+  // 2b) The `alone` tests — one at a time, nothing else running; their results join the regression's in the report
+  if (config.alone.enabled) {
+    const outputDir = join(raw, 'alone');
+    const p: Stage = { kind: 'regression', id: 'alone', label: 'Tests that run alone', outputDir };
+    if (stopped) skip(p);
+    else await stage(p, [...runArgs('alone'), '--output', outputDir, ...limit(config.alone.maxMinutes)]);
   }
 
   // 3) Exploration — the night's charters one after another (less load on the shared tenant, clean logs)

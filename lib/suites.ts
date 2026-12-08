@@ -1,6 +1,4 @@
-import type { DescribeOptions, TestOptions } from 'e2e';
 import { modulePaths } from './modules.ts';
-import { type Tenant, TENANTS, tenant } from './tenant.ts';
 
 /**
  * Test suites — in one place. Suite = a part of the tests chosen by tags; module = the `tests/<module>` path.
@@ -11,17 +9,21 @@ import { type Tenant, TENANTS, tenant } from './tenant.ts';
  * These are the only tags (scripts/verify.ts checks):
  *   suite    smoke | sanity          — which small suite the test is also in (regression has them all)
  *   state    bug                     — known defect; always through `knownBug()` (below), never by hand
+ *   alone    alone                   — changes what the whole tenant sees for a while (an attribute for all clients,
+ *                                      the direct organization's own sign-in setup): never beside another test. Every
+ *                                      suite leaves it out; the `alone` suite runs these one at a time, after the rest
  *   priority P0 | P1 | P2            — exactly one per test
  *   brief id SIT-IAM-01, BEH-IAM-12… — traceability to docs/<module>/acceptance-brief.md
- *   tenant   msp | direct            — the test holds on that tenant only; always through `onlyOn()` (below)
- * To choose a module or a screen, use a path, not a tag: `tests/iam`, `tests/iam/roles.e2e.ts`.
+ * To choose a module or a screen, use a path, not a tag: `tests/iam`, `tests/iam/roles.e2e.ts`. A tenant is not a tag
+ * either: a test for one tenant is in a file named for it (`<name>.msp.e2e.ts`, lib/tenant.ts).
  */
 export const SMOKE = 'smoke';
 export const SANITY = 'sanity';
 export const BUG = 'bug';
+export const ALONE = 'alone';
+/** Every suite but `alone` leaves the `alone` tests out: they must never run beside another test. */
+const NOT_ALONE = ['--exclude-tag', ALONE];
 export const PRIORITIES = ['P0', 'P1', 'P2'] as const;
-/** A tenant's name is also the tag of the tests that hold on that tenant only. */
-export const TENANT_TAGS: readonly string[] = TENANTS;
 
 /**
  * Options for a known-bug test: `test('…', knownBug('23 Nov 2026: Next is enabled with only a name', 'SIT-IAM-11', 'P2'), …)`.
@@ -32,43 +34,30 @@ export const TENANT_TAGS: readonly string[] = TENANTS;
  */
 export const knownBug = (reason: string, ...tags: string[]) => ({ fail: reason, tags: [BUG, ...tags] });
 
-/**
- * Options for a group or test that holds on one tenant only (lib/tenant.ts), such as everything about client
- * organizations, which a direct customer does not have: `describe('…', onlyOn('msp', { session, tags }), …)`.
- * It adds the tenant's tag and, on a run of the other tenant, skips with the reason — so `npx e2e run tests/iam`
- * is right on either tenant. Put it on the `describe` of a serial group: the runner refuses `skip` on its members.
- * Which tenant a situation belongs to is in the brief (its "Where:" configurations, `TENANT_OF` in coverage.ts);
- * `npm run verify` checks that the mark agrees with it.
- */
-export function onlyOn<O extends TestOptions | DescribeOptions>(only: Tenant, options?: O): O {
-  const now = tenant();
-  return {
-    ...(options as O),
-    tags: [only, ...(options?.tags ?? [])],
-    skip: options?.skip || (now !== only && `holds on the ${only} tenant only; this run tests the ${now} tenant`),
-  };
-}
-
 export const SUITES = {
   smoke: {
     about: 'Is the build alive? The most important pages of each module, on the light `admin` session, read-only. Right after a deploy, and the first gate of the nightly.',
-    args: ['--tag', SMOKE],
+    args: ['--tag', SMOKE, ...NOT_ALONE],
   },
   sanity: {
     about: 'Do the main jobs of a module work? On that module, after a fix or a small release.',
-    args: ['--tag', SANITY],
+    args: ['--tag', SANITY, ...NOT_ALONE],
   },
   regression: {
-    about: 'Every test. Known bugs (knownBug) count as passed while they fail; once fixed, UNEXPECTED_PASS — remove the mark.',
-    args: [],
+    about: 'Every test but the `alone` ones. Known bugs (knownBug) count as passed while they fail; once fixed, UNEXPECTED_PASS — remove the mark.',
+    args: [...NOT_ALONE],
+  },
+  alone: {
+    about: 'The tests tagged `alone`, which change what the whole tenant sees for a while: one at a time, with nothing else running on the tenant. The nightly runs them after the regression.',
+    args: ['--tag', ALONE, '--workers', '1', '--pass-with-no-tests'],
   },
   bugs: {
     about: 'Retest of known defects: only the tests tagged `bug`. All pass = every bug is still there; UNEXPECTED_PASS = that one is fixed.',
-    args: ['--tag', BUG, '--pass-with-no-tests'],
+    args: ['--tag', BUG, ...NOT_ALONE, '--pass-with-no-tests'],
   },
   retest: {
     about: 'Only what did not pass in the previous run (of the same output folder), again — to confirm a fix.',
-    args: ['--last-failed', '--pass-with-no-tests'],
+    args: ['--last-failed', ...NOT_ALONE, '--pass-with-no-tests'],
   },
 } as const satisfies Record<string, { about: string; args: readonly string[] }>;
 

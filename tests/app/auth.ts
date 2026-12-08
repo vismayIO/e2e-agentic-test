@@ -89,8 +89,18 @@ export async function completeWelcome({ screen, browser }: Pick<Ctx, 'browser' |
   await screen.getByRole('textbox', /^Given name/).fill(given);
   await screen.getByRole('textbox', /^Last name/).fill(last);
   await screen.getByRole('button', 'Next').tap();
-  await screen.getByRole('button', 'Skip for now').or(screen.getByRole('button', 'Continue')).first().tap();
-  await expect(browser).not.toHaveURL(/\/welcome/, { timeout: 30_000 });
+  // Then one details page or more: a required user field adds a page of its own (2 Dec 2026). Skip each one.
+  const skip = screen.getByRole('button', 'Skip for now').or(screen.getByRole('button', 'Continue')).first();
+  const heading = screen.getByRole('heading').first();
+  for (let page = 1; /\/welcome/.test(await browser.url()); page++) {
+    if (page > 5) throw new Error('first sign-in: still on /welcome after skipping 5 details pages');
+    await skip.waitFor({ timeout: 30_000 });
+    const before = await heading.textContent();
+    await skip.tap();
+    // Left /welcome, or the next details page (another heading) is shown: never press Skip twice on one page.
+    await expect.poll(async () => !/\/welcome/.test(await browser.url()) || ((await skip.isVisible()) && (await heading.textContent()) !== before),
+      { timeout: 30_000, message: 'first sign-in: after a skip, neither the next details page nor the console' }).toBe(true);
+  }
 }
 
 type Cookie = Awaited<ReturnType<Ctx['browser']['cookies']>>[number];
@@ -113,6 +123,20 @@ async function restoreAuth({ app, browser }: Pick<Ctx, 'app' | 'browser'>, state
     for (const [k, v] of Object.entries(local)) localStorage.setItem(k, v);
     return null;
   }, state.local);
+}
+
+/**
+ * A test person's login kept aside, to be tried again later in this browser after other sign-ins: an ended
+ * session, a revoked reach, a deleted person (BEH-IAM-05). Never the admin's: that one is `adminSignIn`'s.
+ */
+export const keepLogin = captureAuth;
+export type { AuthState };
+
+/** Bring a kept login back into this browser, dropping the one it has, and open the console with it. */
+export async function bringBackLogin(fx: Pick<Ctx, 'app' | 'browser'>, state: AuthState): Promise<void> {
+  await fx.app.clearState();
+  await restoreAuth(fx, state);
+  await fx.app.open('/');
 }
 
 /** Does the login work? A signed-in console shows `main`; otherwise the app sends you to the sign-in page. */

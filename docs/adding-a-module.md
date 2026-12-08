@@ -54,7 +54,7 @@ A new module is **agent-only**: its files name no test id, no HTML tag, no selec
 - **Cleanup is the one piece written by hand, outside the module:** `tests/app/cleanup-<module>.ts` exports `sweep<Module>(fx, prefix)`, which removes the module's old test data from each of its lists with `sweep()` (`tests/app/cleanup.ts`). It is code with the console's test ids for those lists and their delete dialogs — `tests/app/cleanup-iam.ts` is the example — and the module's setup calls it. The agent does not delete old data: it is slow and costly per record, and it has deleted the wrong one. Until that file exists the setup has no cleanup and old test data stays on the console.
 - **Records that cannot be created on demand** become environment variables naming an existing record. A test that needs one is skipped when the variable is not set. New variables go into `.env.example` and the two CI files (`.github/workflows/nightly.yml`, `azure-pipelines.yml`) — the only change outside the module's folders.
 - Each tenant's admin (`APP_ADMIN_EMAIL_MSP`, `APP_ADMIN_EMAIL_DIRECT`) must be able to open the module.
-- **Two tenants** ([testing.md → "Tenants"](testing.md#tenants)): the module is tested on the MSP tenant and on the direct customer's. Whatever only one of them has is marked `onlyOn('msp')` or `onlyOn('direct')`, and the module needs a smoke test on each tenant it is tested on.
+- **Two tenants** ([testing.md → "Tenants"](testing.md#tenants)): the module is tested on the MSP tenant and on the direct customer's. Whatever only one of them has goes in a file named for it (`<name>.msp.e2e.ts`, `<name>.direct.e2e.ts`), and the module needs a smoke test on each tenant it is tested on.
 
 ## 4. Order of work
 

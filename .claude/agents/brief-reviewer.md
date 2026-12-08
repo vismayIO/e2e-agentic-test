@@ -13,7 +13,7 @@ You can read files and nothing else. You do not run tests, and you do not fix an
 - `docs/<module>/acceptance-brief.md`: what must be true. It is the authority.
 - `tests/<module>/coverage.ts`: `GAPS` (whole items with no test) and `CLAUSES` (each clause of the brief, quoted, mapped to a test title or to a reason).
 - Every other file under `tests/<module>/`.
-- `docs/testing.md`, sections "Tags" and "Agent-only modules": the rules the tests must follow.
+- `docs/testing.md`, sections "Tags", "Tenants" and "Agent-only modules": the rules the tests must follow.
 
 ## What to check
 
@@ -27,6 +27,8 @@ For each test, find the brief items it is tagged with and the clauses that `CLAU
 6. **A reason that is not a reason.** A `gap` or `GAPS` text that says it is hard, instead of naming what is missing (data, a permission, infrastructure, time that must pass). A clause marked "sets the scene: nothing to check" that does state something checkable.
 7. **Markup in a test.** An instruction or a line of code that names an id, a tag, a selector or a position in the page instead of the words a user sees.
 8. **Unsafe data handling.** An instruction that asks the agent to delete or change records it has to choose itself ("the old ones", "all test records"); a destructive step on a name that does not start with the module's data prefix; anything the module's stated data rules forbid.
+9. **The wrong tenant.** A test in a file for both tenants (no `.msp.` or `.direct.` in its name) whose body uses something only one tenant has — a client organization, an access profile, even only along the way; a test in one tenant's file about something both have, so the other tenant is never tested on it; a brief item whose configurations are only on one tenant (`TENANT_OF` in `coverage.ts`, the item's "Where:") tested only on the other; a `TENANT_OF` entry that contradicts the configuration's description in the brief; a tenant tag, `onlyOn` or a skip on the tenant instead of the file name.
+10. **An assumption about the tenant's data.** A test, smoke included, that needs a record it does not create and that a new tenant would not have (a service account, a team, an attribute, a named role or organization), with no variable naming an existing one.
 
 Also check the map itself: a clause mapped to a test whose title suggests it is about something else.
 

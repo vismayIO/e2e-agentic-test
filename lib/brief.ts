@@ -17,10 +17,17 @@ import { fileURLToPath } from 'node:url';
  */
 export interface BriefItem { id: string; clauses: string[] }
 
-/** How a clause is accounted for: the title of the test (tagged with the item's id) that checks it, or why no test can. */
-export type ClauseCover = { test: string } | { gap: string };
+/**
+ * How a clause is accounted for: the title of the test (tagged with the item's id) that checks it; the titles of the
+ * tests that check it together; or why no test can. `gap` next to `tests` names the part of the clause no test can
+ * check, and why — the clause then counts as partly covered.
+ */
+export type ClauseCover = { test: string } | { tests: readonly string[]; gap?: string } | { gap: string };
 /** `CLAUSES` in tests/<module>/coverage.ts: item id → clause, quoted from the brief → cover. */
 export type ClauseMap = Readonly<Record<string, Readonly<Record<string, ClauseCover>>>>;
+
+/** The test titles a cover names (none for a reason alone). */
+export const coverTitles = (cover: ClauseCover): readonly string[] => ('test' in cover ? [cover.test] : 'tests' in cover ? cover.tests : []);
 
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 
@@ -96,9 +103,9 @@ export function clauseProblems(items: readonly BriefItem[], gaps: Readonly<Recor
         ...(wholeGap ? [] : wanted.filter((c) => !(c in given)).map((c) => `${id}: no test and no reason in CLAUSES for "${c}"`)),
         ...Object.entries(given).flatMap(([clause, cover]) => [
           ...(wanted.includes(clause) ? [] : [`${id}: CLAUSES quotes "${clause}", which the brief does not say in these words`]),
-          ...('test' in cover
-            ? (tests.includes(cover.test) ? [] : [`${id}: CLAUSES names the test "${cover.test}", and no test tagged ${id} has that title`])
-            : (cover.gap?.trim() ? [] : [`${id}: the reason for "${clause}" is empty`])),
+          ...coverTitles(cover).filter((t) => !tests.includes(t)).map((t) => `${id}: CLAUSES names the test "${t}", and no test tagged ${id} has that title`),
+          ...('tests' in cover && !cover.tests.length ? [`${id}: CLAUSES gives "${clause}" an empty list of tests`] : []),
+          ...('gap' in cover && !cover.gap?.trim() ? [`${id}: the reason for "${clause}" is empty`] : []),
         ]),
       ];
     }),
@@ -153,6 +160,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2]) {
     'EX-TICKETS-01.1': { 'Inbox no longer lists it.': { gap: ' ' } },
     'BEH-TICKETS-09': {},
   }, titles).length, 1 + 5 + 3 + 1);
+  // several tests for one clause, with the part none checks: fine; an unknown one among them and an empty list are not
+  const several = { 'BEH-TICKETS-01': { 'A ticket is in exactly one queue.': { tests: ['a ticket is in one queue'], gap: 'two queues at once need two mailboxes' } } };
+  assert.deepEqual(clauseProblems(items, { 'SIT-TICKETS-01': 'x', 'EX-TICKETS-01.1': 'x' }, several, titles), []);
+  assert.equal(clauseProblems(items, { 'SIT-TICKETS-01': 'x', 'EX-TICKETS-01.1': 'x' }, {
+    'BEH-TICKETS-01': { 'A ticket is in exactly one queue.': { tests: ['a ticket is in one queue', 'no such test'] } },
+  }, titles).length, 1);
+  assert.equal(clauseProblems(items, { 'SIT-TICKETS-01': 'x', 'EX-TICKETS-01.1': 'x' }, {
+    'BEH-TICKETS-01': { 'A ticket is in exactly one queue.': { tests: [] } },
+  }, titles).length, 1);
   assert.deepEqual(parseConfigs(brief, 'tickets'), ['CFG-TICKETS-A']);
   const where = situationConfigs([
     '### SIT-TICKETS-01 — "one"', '**Who:** Asha  ·  Where: CFG-TICKETS-A  ·  Journeys: T-1',

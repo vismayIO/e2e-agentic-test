@@ -1,31 +1,25 @@
 import { expect } from 'e2e';
 import { describe, test } from '@e2e-dev/web';
 import { z } from 'zod';
+import { ADMIN_SESSION } from '../app/auth.ts';
 import { openPage, pageLoaded } from '../app/ui.ts';
-import { ORGANISATION_CONTEXT, ORGANISATION_SESSION } from './organisation.ts';
-import { onlyOn } from '../../lib/suites.ts';
+import { ORGANISATION_CONTEXT } from './organisation.ts';
 
 /**
- * Brief area "Boundaries and permissions": BEH-OM-01, BEH-OM-02, BEH-OM-08 and their situations and examples.
- * What the suite's one admin can show: My Organization (the MSP's own, never a client) offers no lifecycle action
- * and stays Active. Everything that needs a client's own admin, a second permission set, a direct customer's tenant
- * or a direct request to the server is in coverage.ts.
+ * Brief area "Boundaries and permissions" on every tenant: BEH-OM-08 "My Organization and a direct organization can
+ * never be suspended or offboarded". Both an MSP and a direct customer have their own organization, so this runs on
+ * both: on the MSP it is the MSP's own, on a direct customer its one organization. EX-OM-08.1 is the MSP's (CFG-OM-E):
+ * its "stays Active" is read in clients.msp.e2e.ts, not here, so the direct run does not claim it. That it offers no
+ * Suspend or Offboard is read differently on each (the MSP's page has an "Organization actions" menu, a direct
+ * customer's has not been seen): one version in clients.msp.e2e.ts, one in my-organization.direct.e2e.ts. Everything
+ * that needs a direct request to the server is in coverage.ts.
  *
- * Read-only: My Organization's actions menu is opened and closed, nothing is chosen.
+ * Read-only, on the kit's `admin` session (the organisation setup's session is the MSP's only).
  */
-const ITEMS = z.object({ items: z.array(z.string()) });
 const STATUS = z.object({ status: z.string() });
 
-describe('My Organization', onlyOn('msp', { session: ORGANISATION_SESSION, agentContext: ORGANISATION_CONTEXT }), () => {
-  test('My Organization offers no Suspend and no Offboard', { tags: ['sanity', 'BEH-OM-08', 'EX-OM-08.1', 'SIT-OM-11', 'P0'] }, async ({ app, browser, screen, agent }) => {
-    await openPage({ app, browser, screen }, '/');
-    await agent.act('open "My Organization" from the left navigation, open its "Organization actions" menu, and stop with that menu open; choose nothing');
-    const { items } = await agent.extract('every item of the open "Organization actions" menu, exactly as written', { schema: ITEMS });
-    await agent.act('close the menu without choosing anything, and stop when the My Organization page is shown');
-    expect(items.filter((item) => /suspend|offboard/i.test(item)), 'no lifecycle action on My Organization').toEqual([]);
-  });
-
-  test('My Organization stays Active', { tags: ['BEH-OM-08', 'EX-OM-08.1', 'P0'] }, async ({ app, browser, screen, agent }) => {
+describe('My Organization', { session: ADMIN_SESSION, agentContext: ORGANISATION_CONTEXT }, () => {
+  test('My Organization stays Active', { tags: ['BEH-OM-08', 'P0'] }, async ({ app, browser, screen, agent }) => {
     await openPage({ app, browser, screen }, '/');
     await agent.act('open "My Organization" from the left navigation and stop when that page is shown; do not click anything else');
     await pageLoaded(screen);

@@ -26,7 +26,8 @@ export default {
   prefix: ORGANISATION_PREFIX,
   monkey: [
     { route: '/organizations', form: 'the "Create organization" form', tenant: 'msp' },
-    { route: '/organization-attributes', form: 'the "Create attribute" form' },
+    // Not "Create attribute": a fuzzer there can save a required attribute for all clients, which puts every client of
+    // the tenant into Missing details (coverage.ts). The `attribute-inputs` charter covers that form under its rules.
   ],
   charters: [
     {
@@ -61,6 +62,8 @@ export default {
     },
     {
       id: 'attribute-inputs',
+      // Its goal keeps the attribute "for the MSP" and applied to no client: an MSP's form (a direct customer's has no scope).
+      tenant: 'msp',
       persona: 'fuzzer',
       goal: `Starting at /organization-attributes, open "Create attribute" and run this matrix on the attribute name, judging each entry before the next: first, typed only and never saved, an empty name and the name of an attribute already in the list; then, each saved as an optional Text attribute kept for the MSP and applied to no client organization, "${X}" followed by unicode and emoji, by <b>x</b>, by trailing spaces, and by padding to 200 characters; never make an attribute required and never apply one to all client organizations; report validation that is missing or wrong and any saved name that the list shows differently from what was typed. ${SPA}`,
     },

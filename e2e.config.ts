@@ -5,7 +5,7 @@ import type { E2EConfig } from 'e2e';
 import { type Persona, PERSONAS } from './lib/charters.ts';
 import { env } from './lib/env.ts';
 import { pickModel } from './lib/model.ts';
-import { type Tenant, tenant, tenantEnv, tenantVar } from './lib/tenant.ts';
+import { type Tenant, tenant, tenantEnv, tenantVar, testGlobs } from './lib/tenant.ts';
 
 /** The tenant this run tests (lib/tenant.ts): each has its own deployment and its own admin. */
 const TENANT = tenant();
@@ -20,6 +20,8 @@ const basicAuthUser = env('BASIC_AUTH_USERNAME');
 const model = pickModel();
 
 const testInbox = env('MAILOSAUR_SERVER_ID');
+/** The account the suite signs in with (tests/app/auth.ts): never changed by any test. */
+const ADMIN_EMAIL = tenantEnv('APP_ADMIN_EMAIL');
 
 /**
  * `context` — what is true for every tester of this console; every model call reads it (the turns of act and
@@ -40,9 +42,10 @@ const CONSOLE_CONTEXT = [
   'A list page has a search box and other list controls above a table. Clicking a table row opens that item, in a side drawer or on its own page; every row has a "Row actions" (⋯) menu.',
   'Forms and confirmations open as dialogs or drawers on top of the page; while one is open, the navigation and the page behind it may not be listed. The result of an action is announced in a toast that disappears after a few seconds.',
   'Data arrives after the page appears: a "Loading …" status means it is still loading, not that it is empty.',
-  'The tenant is shared with real people and with other testers, so these rules always apply.',
-  'Never change, disable, delete or sign out the signed-in admin\'s own account, and never end its sessions. Never change, disable or delete the Tenant Owner.',
-  'Never turn on "Require SSO", and never change organization-wide sign-in or security settings.',
+  'The tenant is a test environment that other testers use too, so these rules always apply.',
+  `Never change, disable, delete or sign out the suite's admin account${ADMIN_EMAIL ? ` (${ADMIN_EMAIL})` : ''}, never end its sessions, never change its roles or access, and never hand the Tenant Owner role away from it.`,
+  'Try to disable, delete, give an end date to or otherwise change the Tenant Owner only when the instruction asks for exactly that attempt.',
+  'Never turn on "Require SSO" for the organization the suite\'s admin belongs to. Change an organization\'s sign-in or security settings (security policy, allowed domains, SSO connections, SCIM, break-glass accounts, Require SSO) only when the instruction asks for it.',
   `Never start anything that sends email to real people${testInbox ? `: when a flow needs an email address that the instruction does not give, use one ending in @${testInbox}.mailosaur.net (a test inbox)` : ''}.`,
 ].join(' ');
 
@@ -66,7 +69,8 @@ const STANCES: Record<Persona, string> = {
 
 export default {
   projectId: 'nightly-qa',
-  tests: 'tests/**/*.e2e.ts',
+  // Every test file but the other tenant's (`<name>.<tenant>.e2e.ts`): those are not discovered, so not reported as skipped.
+  tests: testGlobs(TENANT),
 
   targets: [
     {

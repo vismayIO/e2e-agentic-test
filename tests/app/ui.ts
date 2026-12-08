@@ -1,6 +1,7 @@
 import type { Locator, Screen, TestFixtures } from 'e2e';
 import { expect } from 'e2e';
 import type { WebFixtures } from '@e2e-dev/web';
+import { adminSignIn } from './auth.ts';
 
 /**
  * The Motadata console's UI kit — every module's page objects are built on it. Locators use the deployed
@@ -11,15 +12,28 @@ import type { WebFixtures } from '@e2e-dev/web';
 export type Ctx = Pick<TestFixtures & WebFixtures, 'app' | 'browser' | 'screen'>;
 
 /**
- * Open `path` with the saved session: wait until either the page's heading or the sign-in page shows —
- * whichever comes first — and fail with a clear message if it was sign-in.
+ * Open `path` as the admin, with the saved session: wait until either the page's heading or the sign-in page
+ * shows — whichever comes first.
+ *
+ * A session saved by a setup lasts one run, but the tenant ends a login after its own session lifetime (about an
+ * hour on 1 Dec 2026): in a longer run, every test after that hour restored an expired login and was sent to
+ * sign-in. So when the app asks to sign in, the admin signs in again (`adminSignIn`: the login another test has
+ * already renewed, otherwise one code) and the page is opened again; if the app still asks, the test fails here.
  */
-export async function openPage({ app, screen }: Ctx, path: string, heading?: string): Promise<void> {
-  await app.open(path);
+export async function openPage(fx: Ctx, path: string, heading?: string): Promise<void> {
+  const { app, screen } = fx;
   const signIn = screen.getByRole('button', 'Email me a sign-in code');
   const page = heading ? screen.getByRole('heading', heading, { visible: true }) : screen.getByRole('main');
-  await expect(page.or(signIn)).toBeVisible({ timeout: 30_000 });
-  await expect(signIn, 'the saved admin login was not accepted; the app sent the test to sign-in').toHaveCount(0);
+  const open = async () => {
+    await app.open(path);
+    await expect(page.or(signIn)).toBeVisible({ timeout: 30_000 });
+  };
+  await open();
+  if (await signIn.isVisible()) {
+    await adminSignIn(fx);
+    await open();
+    await expect(signIn, 'the admin signed in again, and the app still sent the test to sign-in').toHaveCount(0);
+  }
   await pageLoaded(screen);
 }
 

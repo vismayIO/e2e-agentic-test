@@ -31,18 +31,22 @@ A file you write names nothing of the page's markup: no test id, no HTML tag, no
 - Check a meaning: `agent.assert`.
 - Check an exact name, value, count or status that the brief states: `agent.extract`, then a code `expect` on what was read. For a list of names use `namesShown()` from `tests/app/agent.ts`. The agent reads and code decides, so a wrong judgement by the model cannot pass the test.
 - A value that changes every run (names from `freshNames`) goes into `params` with `unique()`, not into the instruction text.
-- Signing in and the first page come from the shared kit: `adminSignIn` (`tests/app/auth.ts`) and `openPage` (`tests/app/ui.ts`). You call them; you do not look inside for ids to reuse.
+- Signing in and the first page come from the shared kit: `adminSignIn` (`tests/app/auth.ts`) and `openPage` (`tests/app/ui.ts`). You call them; you do not look inside for ids to reuse. `openPage` also signs the admin in again when the tenant has ended the saved login during a long run: a test sent to sign-in elsewhere is a real failure, not a timing one.
+- Assume nothing the tenant may not hold. A new tenant has no service accounts, teams, attributes or test users of its own: a test that needs one creates it (named with the module's prefix), and a smoke test accepts a page that shows its list or says it is empty.
 - Removing old test data is code in the kit, not yours and not the agent's: the setup calls `sweep<Module>(fx, prefix)` from `tests/app/cleanup-<module>.ts` when that file exists (`sweepIam` for IAM). If it does not exist, the setup removes nothing; say so in your report. Never write an instruction that asks the agent to find and delete "old" or "all" records: on a shared tenant that is how a record nobody meant gets deleted, and it has happened here.
 
 The words in an instruction come from the brief, from the page names you were given, or from a trace. If you do not know what the screen calls something, describe what the user wants to achieve and let the agent find the control.
 
 ## Two tenants
 
-The console is tested on two tenants, each its own deployment with its own admin (`docs/testing.md` → "Tenants", `lib/tenant.ts`): an MSP, which serves client organizations, and a direct customer, which has one organization and no clients. A run tests the tenant in `APP_TENANT` (`msp` when unset); you run every file on both.
+The console is tested on two tenants, each its own deployment with its own admin (`docs/testing.md` → "Tenants", `lib/tenant.ts`): an MSP, which serves client organizations, and a direct customer, which has one organization and no clients. A run tests the tenant in `APP_TENANT` (`msp` when unset) and discovers only the test files that are its own: you run every file on the tenants it is for.
 
-- A test is for both tenants unless it is about something only one has. Client organizations, and access profiles (the MSP's way of giving roles), exist only on the MSP tenant: mark those tests `onlyOn('msp', { … })` from `lib/suites.ts`, on the `describe` when the whole group needs it (always on the `describe` of a serial group). Mark what only a direct customer has `onlyOn('direct', { … })`. Decide from the brief and from what the screen showed you, not from where a situation's story happens to be told.
+- **A file is for both tenants unless its name says otherwise.** Put a test in `<name>.msp.e2e.ts` when it is about, or only *uses* along the way, something the MSP tenant alone has: client organizations, and access profiles (the MSP's way of giving roles). Put it in `<name>.direct.e2e.ts` when only a direct customer has it. Never a tenant tag, `onlyOn`, or a skip on the tenant: the other tenant's run must not see the test at all.
+- **Decide from the product, not from the story.** A situation's "Where:" names the customer its story is told in, but most of what it checks (people, roles, sessions, service accounts) exists in both. Read the test's whole body, not only its title: a test titled about roles that creates an access profile on the way is an MSP test.
+- **Where both tenants have the thing but reach it differently** — access is given by a role on a direct customer and by an access profile on an MSP; a service account's owner must hold access the way that tenant gives it — write one version in each tenant's file, both carrying the same brief ids. Find out what the direct tenant shows by running there and reading the trace, not by assuming it mirrors the MSP.
+- **A setup that makes data only one tenant can hold** is named for it too (`<module>.setup.msp.e2e.ts`), or branches on `tenant()` when the rest is shared.
 - `coverage.ts` exports `TENANT_OF`: every configuration of the brief (`CFG-…`) and the tenant that kind of customer is on; a client of an MSP is on `msp`.
-- The module needs a smoke test on every tenant it is tested on. `npm run verify` checks all three.
+- The module needs a smoke test on every tenant it is tested on. `npm run verify` checks these, and its table shows the tenants each brief id is tested on.
 
 ## The boundary
 
@@ -57,11 +61,14 @@ You do not commit, push, install packages, or read `.env`, `.auth/` or `.e2e/ses
 Run what you write before you report it:
 
 ```bash
-npm test                                                  # typecheck + verify: no app, no model
-npx e2e run tests/<module>/<file>.e2e.ts --headed --trace on
+npm test                                                                                   # typecheck + verify: no app, no model
+npx e2e run tests/<module>/<file>.e2e.ts --trace on                                         # the MSP tenant
+APP_TENANT=direct npx e2e run tests/<module>/<file>.e2e.ts --trace on --output .e2e/direct  # the direct customer's tenant
 ```
 
-Always `--headed`. The result is in `.e2e/report.json`; each test's trace is `.e2e/results/<test>/trace.md`. Read the trace of a failing test before deciding anything about it.
+Run a file on each tenant it is for: a file of every tenant on both, a `.msp.` or `.direct.` file on its own (the other run would not find it). Not headed unless the person who started you asks. The result is in `.e2e/report.json` (`.e2e/direct/report.json` for the direct run); each test's trace is `results/<test>/trace.md` under the same folder. Read the trace of a failing test before deciding anything about it.
+
+Two runs never at the same time in this checkout: they share the saved login and the test users.
 
 ## When a test fails
 
@@ -75,7 +82,7 @@ What is never an answer: a weaker assertion, a longer or fixed wait, more retrie
 
 ## Depth
 
-Every clause of every brief item ends up in `CLAUSES` in `tests/<module>/coverage.ts`, quoted word for word, with the title of the test that checks it or the reason no test can. A whole item that cannot be automated goes into `GAPS`. A reason names what is missing (data, a permission, infrastructure, time that must pass), never "hard to test". A step of a story that only sets the scene and states nothing to check gets the reason `sets the scene: nothing to check`.
+Every clause of every brief item ends up in `CLAUSES` in `tests/<module>/coverage.ts`, quoted word for word, with the test that checks it (`{ test }`), the tests that check it together (`{ tests: [...] }`, plus `gap` naming the part none of them can check, and why), or the reason no test can (`{ gap }`). A whole item that cannot be automated goes into `GAPS`. A reason names what is missing (data, a permission, infrastructure, time that must pass), never "hard to test". A step of a story that only sets the scene and states nothing to check gets the reason `sets the scene: nothing to check`.
 
 A test mapped to a clause must actually establish that clause: someone reading the test next to the clause should see the same statement twice.
 

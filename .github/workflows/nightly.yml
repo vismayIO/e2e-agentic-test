@@ -112,9 +112,14 @@ jobs:
           APP_ADMIN_NAME_DIRECT: ${{ vars.APP_ADMIN_NAME_DIRECT }}
           MAILOSAUR_API_KEY: ${{ secrets.MAILOSAUR_API_KEY }}
           # --- Optional (README → IAM): when not set only those tests are skipped ---
-          IAM_SCIM_USER_EMAIL: ${{ vars.IAM_SCIM_USER_EMAIL }}
-          IAM_TEAM: ${{ vars.IAM_TEAM }}
-          IAM_TEAM_MEMBER_EMAIL: ${{ vars.IAM_TEAM_MEMBER_EMAIL }}
+          IAM_SCIM_USER_EMAIL_MSP: ${{ vars.IAM_SCIM_USER_EMAIL_MSP }}
+          IAM_SCIM_USER_EMAIL_DIRECT: ${{ vars.IAM_SCIM_USER_EMAIL_DIRECT }}
+          IAM_ALLOWED_DOMAIN_MSP: ${{ vars.IAM_ALLOWED_DOMAIN_MSP }}
+          IAM_ALLOWED_DOMAIN_DIRECT: ${{ vars.IAM_ALLOWED_DOMAIN_DIRECT }}
+          IAM_TENANT_OWNER_EMAIL_MSP: ${{ vars.IAM_TENANT_OWNER_EMAIL_MSP }}
+          IAM_TENANT_OWNER_EMAIL_DIRECT: ${{ vars.IAM_TENANT_OWNER_EMAIL_DIRECT }}
+          ORGANISATION_PORTAL_HOST_DIRECT: ${{ vars.ORGANISATION_PORTAL_HOST_DIRECT }}
+          ORGANISATION_PLAN_MSP: ${{ vars.ORGANISATION_PLAN_MSP }}
           BASIC_AUTH_USERNAME: ${{ secrets.BASIC_AUTH_USERNAME }}
           BASIC_AUTH_PASSWORD: ${{ secrets.BASIC_AUTH_PASSWORD }}
           # --- Notification (nightly; optional) ---

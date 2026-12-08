@@ -8,7 +8,16 @@
 import { env } from './env.ts';
 
 interface Code { value: string }
-interface Message { text?: { codes?: Code[] }; html?: { codes?: Code[] } }
+interface Link { href?: string }
+interface Message { subject?: string; text?: { body?: string; codes?: Code[]; links?: Link[] }; html?: { codes?: Code[]; links?: Link[] } }
+
+/** One email as a test reads it: subject, plain text and the links it carries. */
+export interface Mail { subject: string; text: string; links: string[] }
+const asMail = (m: Message): Mail => ({
+  subject: m.subject ?? '',
+  text: m.text?.body ?? '',
+  links: [...new Set([...(m.text?.links ?? []), ...(m.html?.links ?? [])].flatMap((l) => (l.href ? [l.href] : [])))],
+});
 
 export function mailosaurConfigured(): boolean {
   return Boolean(env('MAILOSAUR_API_KEY') && env('MAILOSAUR_SERVER_ID'));
@@ -55,7 +64,28 @@ async function waitForMessage<T>(sentTo: string, since: Date, timeoutMs: number,
   }
 }
 
-/** The newest email after `since` that carries a sign-in code — skipping those without one (such as an invitation). */
-export function latestCode(sentTo: string, since: Date, timeoutMs = 60_000): Promise<string> {
-  return waitForMessage(sentTo, since, timeoutMs, 'email with a code', (msg) => msg.text?.codes?.[0]?.value ?? msg.html?.codes?.[0]?.value);
+/**
+ * The newest email after `since` that carries a code — skipping those without one (such as an invitation).
+ * `match` narrows it further, for a code that shares an inbox with sign-in codes (an offboarding's, a Tier 3 action's).
+ */
+export function latestCode(sentTo: string, since: Date, timeoutMs = 60_000, match?: (mail: Mail) => boolean): Promise<string> {
+  return waitForMessage(sentTo, since, timeoutMs, 'email with a code', (msg) =>
+    !match || match(asMail(msg)) ? (msg.text?.codes?.[0]?.value ?? msg.html?.codes?.[0]?.value) : undefined);
+}
+
+/** The newest email after `since` that `match` accepts (a notice, an export link), waiting up to `timeoutMs`. */
+export function waitForMail(sentTo: string, since: Date, match: (mail: Mail) => boolean, timeoutMs = 60_000): Promise<Mail> {
+  return waitForMessage(sentTo, since, timeoutMs, 'matching email', (msg) => (match(asMail(msg)) ? asMail(msg) : undefined));
+}
+
+/**
+ * Every email `sentTo` received after `since`, newest first, as it stands now: no waiting. For "never a second
+ * email": wait first for what should arrive, then count.
+ */
+export async function mailsSince(sentTo: string, since: Date): Promise<Mail[]> {
+  const all: Mail[] = [];
+  await waitForMessage(sentTo, since, 0, 'email', (msg) => void all.push(asMail(msg))).catch((err: Error) => {
+    if (!err.message.startsWith('Mailosaur: no ')) throw err; // the end of the list, not a failure
+  });
+  return all;
 }

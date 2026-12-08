@@ -36,6 +36,7 @@ To pick one screen or one test, use a path, not a tag: `npx e2e run tests/iam/ro
 |---|---|---|
 | `smoke`, `sanity` | The test is also in this small suite | Regression is every test, so it has no tag. A smoke test runs on the `admin` session and changes nothing. Every module has at least one smoke test. |
 | `bug` | Known defect: behaviour the brief asks for that the app does not have yet | Always through `knownBug(...)` (below), never by hand. Not on a smoke test. |
+| `alone` | Changes what the whole tenant sees for a while: an attribute or user field for all clients, the direct organization's own sign-in setup | Every suite leaves it out; `npm run alone` (and the nightly, after the regression) runs these one at a time with nothing else on the tenant. Not on a smoke test, not in a serial group. The test undoes its change itself. |
 | `P0` / `P1` / `P2` | Priority | Exactly one per test (it may come from the `describe`). |
 | `SIT-IAM-01`, `EX-IAM-07.2`, … | An ID from the brief | Must be defined in some module's brief (below). |
 
@@ -71,7 +72,9 @@ A **brief ID** has the shape `<KIND>-<MODULE>-<n>[.<n>]`, where `<MODULE>` is th
 ```
 smoke ──fail──▶ RED, the other stages do not run (a broken build must not burn model calls)
   │pass
-regression (every test, one run)  → regression result  +  known bugs (still present / fixed)
+regression (every test but `alone`, one run)  → regression result  +  known bugs (still present / fixed)
+  │
+alone (the `alone` tests, one at a time)  → joined to the regression result
   │
 exploration: a few written charters  →  monkey (random create forms)
   │
@@ -133,18 +136,22 @@ A new module is **agent-only** (next section): no page objects. `tests/iam/` was
 
 The console serves two kinds of tenant, each a deployment of its own with its own admin (`lib/tenant.ts`):
 
-| Tenant | What it is | Brief configurations |
-|---|---|---|
-| `msp` | A managed service provider: its own organization and the client organizations it serves | CFG-…-C, and the clients D, E, F |
-| `direct` | A direct customer: one organization, no clients | CFG-…-A, B |
+| Tenant | What it is |
+|---|---|
+| `msp` | A managed service provider: its own organization and the client organizations it serves (a client of an MSP lives in the MSP's tenant) |
+| `direct` | A direct customer: one organization, no clients |
 
-- **One run tests one tenant:** `APP_TENANT` (`msp` when unset). `APP_TENANT=direct npm run smoke -- -- --headed` runs the smoke on the direct tenant.
+Which configuration of a brief is on which tenant is that module's `TENANT_OF` (`tests/<module>/coverage.ts`): the letters differ between briefs (IAM's direct customers are CFG-IAM-A and B, organisation's is CFG-OM-A).
+
+- **One run tests one tenant:** `APP_TENANT` (`msp` when unset). `APP_TENANT=direct npm run smoke -- -- --output .e2e/direct` runs the smoke on the direct tenant.
 - **What belongs to a tenant** is read from `<NAME>_<TENANT>`: `APP_URL_MSP`, `APP_ADMIN_EMAIL_DIRECT`, `APP_ADMIN_NAME_MSP`. The admin's saved login is `.auth/<tenant>-admin.json`; the replay cache keeps each tenant apart by its URL.
-- **A test is for every tenant unless it is marked.** What a direct customer does not have — client organizations, and access profiles (the MSP's way of giving roles, brief "Words used here") — is marked `onlyOn('msp')` from `lib/suites.ts`; on a direct run it is skipped with that reason. What only a direct customer has is `onlyOn('direct')`. Put the mark on the `describe` of a serial group: the runner refuses `skip` on its members. The mark follows the product, not the story: a situation is told in one kind of customer, while most of what it checks (people, roles, sessions) exists in both.
-- **Each configuration of a brief belongs to a tenant:** `TENANT_OF` in `tests/<module>/coverage.ts` (a client of an MSP lives in the MSP's tenant). `npm run verify` checks that every configuration is in it, that a test marked for one tenant carries no situation that is only on the other, and that a module has a `smoke` test on every tenant it is tested on.
-- **Charters and monkey forms** take the same `tenant` when they are about something only one tenant has (`tests/<module>/charters.ts`).
+- **A test file is for every tenant, unless its name says otherwise:** `tests/<module>/<name>.msp.e2e.ts` holds what only the MSP tenant has, `<name>.direct.e2e.ts` what only a direct customer has. A run does not discover the other tenant's files (the config's `tests`, `testGlobs` in `lib/tenant.ts`), so a direct run neither runs nor reports the MSP's tests — nothing shows as skipped. A setup that makes data only one tenant has is named the same way (`organisation.setup.msp.e2e.ts`).
+- **Which file a test goes in follows the product, not the story.** A situation is told in one kind of customer, while most of what it checks (people, roles, sessions, service accounts) exists in both. What a direct customer does not have — client organizations, and access profiles (the MSP's way of giving roles, brief "Words used here") — goes in an `.msp.` file, including a test that only *uses* one along the way (an access profile to give a person access, a client to edit). What only a direct customer has goes in a `.direct.` file. Where both have the thing but reach it differently (access given by a role on a direct customer, by an access profile on an MSP), the test has one version in each tenant's file.
+- **A test assumes nothing the tenant may not hold.** A new tenant has no service accounts, teams or attributes: a smoke test checks that a page opens and shows its list or its empty state, and a test that needs a record creates it (its module's prefix) or names the variable of an existing one.
+- **Each configuration of a brief belongs to a tenant:** `TENANT_OF` in `tests/<module>/coverage.ts` (a client of an MSP lives in the MSP's tenant). `npm run verify` checks that every configuration is in it, that a test in one tenant's file carries no situation that is only on the other, and that a module has a `smoke` test on every tenant it is tested on. Its table shows, for every brief ID, the tenants it is tested on (`msp + direct`).
+- **Charters and monkey forms** take `tenant` when they are about something only one tenant has (`tests/<module>/charters.ts`).
 - **The nightly runs both tenants**, one after the other ([below](#nightly-pipeline-npm-run-nightly)).
-- **Still open:** what a direct customer does in the organisation module (its own organization, SIT-OM-03) has no tests yet — on the direct tenant only its smoke runs; and the IAM setup gives the direct tenant's service-account owners nothing in place of the MSP's access profile, since what its owner picker asks has not been seen.
+- **A saved login can end during a run.** The tenant ends a login after its session lifetime (about an hour on 1 Dec 2026), and a setup's session lasts the whole run. The kit's `openPage` signs the admin in again when the app asks for it (the login another test has already renewed, otherwise one code), so a long regression does not fail on time alone.
 
 ## Agent-only modules
 
@@ -205,6 +212,8 @@ describe('Tickets queues', { session: TICKETS_SESSION, agentContext: TICKETS_CON
     'SIT-TICKETS-01': {
       'An email arrives and becomes a ticket in the Inbox queue.': { gap: 'needs a mailbox the test can send from' },
       'Asha opens it, sets the category and assigns it to the Network team.': { test: 'an agent assigns a ticket to a team' },
+      // checked by two tests together; `gap` (optional) names the part neither can check, and the clause counts as partial
+      'the ticket in two queues at once': { tests: ['a moved ticket leaves the old queue', 'a ticket shows one queue'], gap: 'two agents at the same moment need two browsers' },
     },
   };
   ```

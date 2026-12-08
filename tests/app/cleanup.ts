@@ -45,3 +45,21 @@ export async function sweep(what: string, list: ListPage, open: () => Promise<vo
     throw new Error(`cleanup: ${failed.size} old ${what} could not be removed:\n${[...failed].map(([k, e]) => `  ${k}: ${e}`).join('\n')}`);
   }
 }
+
+/**
+ * Run `check`, then always `removal` (a test's own named records, deleted by their names). The check's own error is
+ * the test's error: a removal that also fails is printed after it, and never replaces it. A removal that fails after
+ * a passing check fails the test, since it leaves data behind.
+ */
+export async function thenRemove(check: () => Promise<void>, removal: () => Promise<unknown>): Promise<void> {
+  let passed = false;
+  try {
+    await check();
+    passed = true;
+  } finally {
+    await removal().catch((error: unknown) => {
+      if (passed) throw error;
+      console.error(`[cleanup] removing the test's own records also failed, after the check failed: ${String(error)}`);
+    });
+  }
+}
